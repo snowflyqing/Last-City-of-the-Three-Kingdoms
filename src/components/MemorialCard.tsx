@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { UI_TEXT } from '../game/i18n';
-import { EventCard, Locale } from '../game/types';
+import { ActiveBuff, EventCard, Locale } from '../game/types';
 import { PortraitSeal } from './InkArt';
 
 interface MemorialCardProps {
@@ -8,7 +8,9 @@ interface MemorialCardProps {
   turn: number;
   locale: Locale;
   isFinalCrisis: boolean;
-  onPreviewChange: (side: 'left' | 'right' | null) => void;
+  activeBuff: ActiveBuff | null;
+  slamStamp: { key: number; text: string } | null;
+  onPreviewChange: (side: 'left' | 'right' | 'third' | null) => void;
   onChoose: (side: 'left' | 'right') => void;
 }
 
@@ -19,6 +21,8 @@ export function MemorialCard({
   turn,
   locale,
   isFinalCrisis,
+  activeBuff,
+  slamStamp,
   onPreviewChange,
   onChoose,
 }: MemorialCardProps) {
@@ -96,12 +100,23 @@ export function MemorialCard({
   const stampOpacity = Math.min(1, Math.max(0, (Math.abs(dragX) - 20) / 56));
 
   return (
-    <div className="relative flex w-full flex-1 flex-col items-center justify-center px-5 py-2">
+    <div className="relative flex w-full flex-1 flex-col items-center justify-center px-5 py-1.5">
       {/* Subtle stacked scroll behind active card */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute h-[328px] w-[88%] max-w-[376px] translate-y-2 rotate-[1.2deg] rounded-xl border border-[#8f7b58]/30 bg-[#e6d7b7]/85 shadow-md"
+        className="pointer-events-none absolute h-[298px] w-[88%] max-w-[374px] translate-y-2 rotate-[1.2deg] rounded-xl border border-[#8f7b58]/30 bg-[#e6d7b7]/85 shadow-md"
       />
+
+      {/* Big transient slam-seal animation on decision */}
+      {slamStamp && (
+        <div
+          key={slamStamp.key}
+          aria-hidden="true"
+          className="animate-seal-slam seal-stamp pointer-events-none absolute top-1/2 left-1/2 z-40 rounded-md px-5 py-2 text-5xl font-bold tracking-widest shadow-xl"
+        >
+          {slamStamp.text}
+        </div>
+      )}
 
       {/* Interactive draggable memorial card */}
       <div
@@ -116,8 +131,12 @@ export function MemorialCard({
           transition: isDragging ? 'none' : 'transform 180ms cubic-bezier(0.16, 1, 0.3, 1)',
           touchAction: 'pan-y',
         }}
-        className={`memorial-card animate-card-enter relative flex min-h-[330px] w-full max-w-[386px] cursor-grab select-none flex-col items-center justify-between rounded-xl px-6 pt-5 pb-5 active:cursor-grabbing ${
-          isFinalCrisis ? 'ring-2 ring-[#a82b20]/65' : ''
+        className={`memorial-card animate-card-enter relative flex min-h-[296px] w-full max-w-[384px] cursor-grab select-none flex-col items-center justify-between rounded-xl px-6 pt-4 pb-4 active:cursor-grabbing ${
+          isFinalCrisis
+            ? 'ring-2 ring-[#a82b20]/70'
+            : activeBuff
+              ? 'ring-2 ring-[#2f5a44]/65'
+              : ''
         }`}
       >
         {/* Delicate memorial corner brackets */}
@@ -129,14 +148,24 @@ export function MemorialCard({
         {/* Top role kicker */}
         <div className="flex w-full items-center justify-between text-[11px] font-medium tracking-wide text-[#766855]">
           <span className="truncate">{card.role[locale]}</span>
-          {isFinalCrisis && (
+          {isFinalCrisis ? (
             <span className="font-bold tracking-wider text-[#a82b20] whitespace-nowrap">
               {t.crisisAlert}
             </span>
-          )}
+          ) : activeBuff ? (
+            <span className="font-bold text-[#2f5a44] whitespace-nowrap">
+              {activeBuff.id === 'empty_fort'
+                ? locale === 'zh'
+                  ? '空城护持'
+                  : 'Fort Active'
+                : locale === 'zh'
+                  ? '借箭待发'
+                  : 'Boats Ready'}
+            </span>
+          ) : null}
         </div>
 
-        {/* Dynamic seal stamp overlay during drag */}
+        {/* Dynamic drag-preview seal stamp */}
         {activeSwipeSide && (
           <div
             aria-hidden="true"
@@ -154,23 +183,23 @@ export function MemorialCard({
         )}
 
         {/* Portrait & speaker */}
-        <div className="my-2 flex flex-col items-center">
+        <div className="my-1.5 flex flex-col items-center">
           <PortraitSeal portrait={card.portrait} accentColor={portraitAccent} />
-          <div className="mt-2.5 font-display text-lg font-bold tracking-wide text-[#1e1a16]">
+          <div className="mt-2 font-display text-lg font-bold tracking-wide text-[#1e1a16]">
             {card.speaker[locale]}
           </div>
         </div>
 
-        {/* Concise event prompt with balanced line breaks */}
+        {/* Concise event prompt */}
         <p
-          className="font-display my-1 min-h-[60px] max-w-[320px] text-center text-[17.5px] leading-relaxed text-[#26201a]"
+          className="font-display my-1 min-h-[54px] max-w-[320px] text-center text-[17px] leading-relaxed text-[#26201a]"
           style={{ textWrap: 'balance' }}
         >
           {card.text[locale]}
         </p>
 
         {/* Subtle non-duplicative swipe affordance */}
-        <div className="mt-3 flex w-full items-center justify-center gap-2 border-t border-[#8f7b58]/22 pt-2.5 text-[11px] tracking-wide text-[#7c6d58]">
+        <div className="mt-2 flex w-full items-center justify-center gap-2 border-t border-[#8f7b58]/22 pt-2 text-[11px] tracking-wide text-[#7c6d58]">
           <span aria-hidden="true">←</span>
           <span>{locale === 'zh' ? '左右拖拽或点下方按钮批阅' : 'Drag scroll or choose below'}</span>
           <span aria-hidden="true">→</span>

@@ -1,17 +1,26 @@
 import React from 'react';
+import { KINGDOM_DEFS } from '../game/catalog';
 import { getDangerLevel } from '../game/engine';
 import { FACTION_LABELS, MOOD_LABELS, STAT_LABELS, UI_TEXT, formatTurnDate } from '../game/i18n';
 import { EventCard, FactionKey, FactionMood, Locale, StatKey, Stats } from '../game/types';
 import { BookIcon, PauseIcon, RefreshIcon, SoundIcon, StatIcon } from './HudIcons';
 
+export interface FloatingDelta {
+  key: number;
+  deltas: Partial<Record<StatKey, number>>;
+}
+
 interface TopHudProps {
   locale: Locale;
+  kingdom: FactionKey;
   turn: number;
   maxTurns: number;
   stats: Stats;
   factions: FactionMood;
-  previewSide: 'left' | 'right' | null;
+  upcomingCards: EventCard[];
+  previewSide: 'left' | 'right' | 'third' | null;
   currentCard: EventCard;
+  floatingDelta: FloatingDelta | null;
   muted: boolean;
   onToggleLocale: () => void;
   onToggleMute: () => void;
@@ -31,12 +40,15 @@ const FACTION_COLOR: Record<FactionKey, string> = {
 
 export function TopHud({
   locale,
+  kingdom,
   turn,
   maxTurns,
   stats,
   factions,
+  upcomingCards,
   previewSide,
   currentCard,
+  floatingDelta,
   muted,
   onToggleLocale,
   onToggleMute,
@@ -51,7 +63,9 @@ export function TopHud({
       ? currentCard.left
       : previewSide === 'right'
         ? currentCard.right
-        : null;
+        : previewSide === 'third'
+          ? currentCard.third ?? null
+          : null;
 
   return (
     <header className="shrink-0 select-none">
@@ -59,23 +73,32 @@ export function TopHud({
       <div className="bamboo-strip-top h-2 w-full" />
 
       {/* Utility bar + date */}
-      <div className="flex items-center justify-between gap-2 px-3.5 pt-2.5 pb-1.5">
+      <div className="flex items-center justify-between gap-2 px-3 pt-2 pb-1.5 sm:px-3.5">
         <div className="min-w-0">
-          <div className="flex items-baseline gap-2">
-            <span className="font-display text-base font-bold text-[#1e1a16] whitespace-nowrap">
+          <div className="flex items-center gap-1.5">
+            <span
+              className="font-display inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-[11px] font-bold text-[#f7f0e0]"
+              style={{ backgroundColor: KINGDOM_DEFS[kingdom].color }}
+              title={KINGDOM_DEFS[kingdom].name[locale]}
+              data-testid="hud-kingdom-crest"
+            >
+              {KINGDOM_DEFS[kingdom].seal.zh}
+            </span>
+            <span className="font-display text-[15px] font-bold text-[#1e1a16] whitespace-nowrap sm:text-base">
               {formatTurnDate(turn, locale)}
             </span>
-            <span className="text-[11px] font-medium text-[#766855] tabular-nums whitespace-nowrap">
+          </div>
+          <div className="mt-1 flex items-center gap-2">
+            <div className="h-1 w-24 overflow-hidden rounded-full bg-[#cfc09f]/70 sm:w-28">
+              <div
+                className="h-full rounded-full bg-[#a82b20] transition-transform duration-300 ease-out origin-left"
+                style={{ transform: `scaleX(${progressPct / 100})` }}
+              />
+            </div>
+            <span className="text-[10.5px] font-medium text-[#766855] tabular-nums whitespace-nowrap">
               {t.seasonProgress}
               {turn} {t.ofTotal}
             </span>
-          </div>
-          {/* Thin ink progress bar */}
-          <div className="mt-1 h-1 w-32 overflow-hidden rounded-full bg-[#cfc09f]/70">
-            <div
-              className="h-full rounded-full bg-[#a82b20] transition-transform duration-300 ease-out origin-left"
-              style={{ transform: `scaleX(${progressPct / 100})` }}
-            />
           </div>
         </div>
 
@@ -144,9 +167,9 @@ export function TopHud({
         </div>
       </div>
 
-      {/* Four core balance stats with preview dots */}
+      {/* Four core balance stats with preview dots + floating delta juice */}
       <div
-        className="mx-3.5 grid grid-cols-4 gap-2 rounded-lg border border-[#8f7b58]/35 bg-[#e9dcc0]/70 px-2.5 py-2"
+        className="mx-3.5 grid grid-cols-4 gap-2 rounded-lg border border-[#8f7b58]/35 bg-[#f5ecd7]/70 px-2.5 py-2"
         title={t.dangerZeroTitle}
       >
         {STAT_ORDER.map((key) => {
@@ -156,24 +179,35 @@ export function TopHud({
           const isWarn = danger === 'warn_low' || danger === 'warn_high';
           const delta = previewChoice?.effect.stats[key] ?? 0;
           const dotSize = Math.abs(delta) >= 10 ? 'h-2.5 w-2.5' : 'h-1.5 w-1.5';
+          const popped = floatingDelta?.deltas[key] ?? 0;
 
           return (
-            <div key={key} className="flex flex-col items-center gap-1" data-testid={`stat-${key}`}>
+            <div key={key} className="relative flex flex-col items-center gap-0.5" data-testid={`stat-${key}`}>
+              {/* Floating delta badge */}
+              {popped !== 0 && floatingDelta && (
+                <span
+                  key={`${floatingDelta.key}-${key}`}
+                  className={`animate-float-delta pointer-events-none absolute -top-2.5 z-20 text-xs font-extrabold tabular-nums ${
+                    popped > 0 ? 'text-[#245943]' : 'text-[#a82b20]'
+                  }`}
+                >
+                  {popped > 0 ? `+${popped}` : popped}
+                </span>
+              )}
+
               {/* Preview hint dot (no exact numeric leak!) */}
-              <div className="flex h-3 items-center justify-center">
+              <div className="flex h-2.5 items-center justify-center">
                 {delta !== 0 ? (
                   <span
                     className={`${dotSize} rounded-full transition-transform duration-150 ${
                       delta > 0 ? 'bg-[#35594f]' : 'bg-[#a82b20]'
                     }`}
-                    aria-label={delta > 0 ? 'increase' : 'decrease'}
                   />
                 ) : (
                   <span className="h-1 w-1 rounded-full bg-transparent" />
                 )}
               </div>
 
-              {/* Icon + subtle meter */}
               <div
                 className={`relative flex h-9 w-9 items-center justify-center rounded-md border ${
                   isCritical
@@ -183,14 +217,13 @@ export function TopHud({
                       : 'border-[#8f7b58]/40 bg-[#f7f0e0]/90 text-[#2c251e]'
                 } transition-colors overflow-hidden`}
               >
-                {/* Ink fill level from bottom */}
                 <div
                   className="pointer-events-none absolute inset-x-0 bottom-0 transition-transform duration-300 ease-out origin-bottom"
                   style={{
                     height: '100%',
                     transform: `scaleY(${val / 100})`,
                     backgroundColor: isCritical
-                      ? 'rgba(168, 43, 32, 0.22)'
+                      ? 'rgba(168, 43, 32, 0.24)'
                       : isWarn
                         ? 'rgba(143, 107, 50, 0.2)'
                         : 'rgba(53, 89, 79, 0.14)',
@@ -214,7 +247,7 @@ export function TopHud({
         })}
       </div>
 
-      {/* Subtle Wei / Shu / Wu faction attitude strip */}
+      {/* Wei / Shu / Wu faction attitude strip */}
       <div className="mt-1.5 flex items-center justify-center gap-3.5 px-4 text-[11px] text-[#5e5243]">
         {FACTION_ORDER.map((fk) => {
           const mood = factions[fk];
@@ -250,6 +283,7 @@ export function TopHud({
                 }`}
               >
                 {mood <= -2 ? `${moodText}·${raidLabel}` : moodText}
+                {fk === kingdom ? `·${t.homeTag}` : ''}
               </span>
               {previewDelta !== 0 && (
                 <span
@@ -264,6 +298,26 @@ export function TopHud({
           );
         })}
       </div>
+
+      {/* Unboxed 2-season Intel Forecast strip so players can plan ahead */}
+      {upcomingCards.length > 0 && (
+        <div
+          className="mt-1 hidden items-center justify-center gap-2 px-4 text-[10.5px] text-[#6b5c49] sm:flex"
+          data-testid="forecast-strip"
+        >
+          <span className="font-semibold text-[#8a3a26] shrink-0">{t.forecastLabel}:</span>
+          {upcomingCards.slice(0, 2).map((card, i) => (
+            <React.Fragment key={`${card.id}-${i}`}>
+              {i > 0 && <span aria-hidden="true">·</span>}
+              <span className="truncate max-w-[140px]">
+                {i === 0 ? t.nextSeason : t.inTwoSeasons} {card.speaker[locale]}
+                {card.tag === 'crisis' ? '!' : ''}
+              </span>
+            </React.Fragment>
+          ))}
+        </div>
+      )}
     </header>
   );
 }
+

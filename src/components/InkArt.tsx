@@ -134,45 +134,152 @@ export function TitleSealBadge() {
   );
 }
 
-export function CityHorizonStrip({ isCrisis }: { isCrisis: boolean }) {
+export function CityHorizonStrip({
+  isCrisis,
+  season = 'spring',
+  stats,
+  bannerColor = '#a82b20',
+}: {
+  isCrisis: boolean;
+  season?: 'spring' | 'summer' | 'autumn' | 'winter';
+  stats?: { grain: number; people: number; army: number; fame: number };
+  bannerColor?: string;
+}) {
+  const people = stats?.people ?? 50;
+  const grain = stats?.grain ?? 50;
+  const army = stats?.army ?? 50;
+  const flagCount = army >= 72 ? 4 : army >= 45 ? 2 : army >= 22 ? 1 : 0;
+  const showLanterns = people >= 36;
+  const showSmoke = grain >= 44 && !isCrisis;
+  const showCrows = grain < 32 || isCrisis;
+
+  const skyStart = isCrisis
+    ? '#a82b20'
+    : season === 'winter'
+      ? '#9fb0bd'
+      : season === 'autumn'
+        ? '#cf9c5d'
+        : season === 'summer'
+          ? '#d8be85'
+          : '#9db49d';
+  const hillFill = isCrisis
+    ? '#4a231c'
+    : season === 'winter'
+      ? '#6e767a'
+      : season === 'autumn'
+        ? '#8b6a48'
+        : '#7d735c';
+  const wallFill = isCrisis ? '#381914' : season === 'winter' ? '#363b3e' : '#332b22';
+
   return (
-    <svg
-      viewBox="0 0 480 48"
-      preserveAspectRatio="xMidYMax slice"
-      className="h-11 w-full"
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id="skyTint" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={isCrisis ? '#a82b20' : '#c9b896'} stopOpacity={isCrisis ? '0.2' : '0.06'} />
-          <stop offset="100%" stopColor={isCrisis ? '#7f1e15' : '#8f7b58'} stopOpacity={isCrisis ? '0.32' : '0.18'} />
-        </linearGradient>
-      </defs>
-      <rect width="480" height="48" fill="url(#skyTint)" />
-      {/* Far rolling hills */}
-      <path
-        d="M0 36 Q80 18 160 32 T320 26 T480 34 L480 48 L0 48 Z"
-        fill={isCrisis ? '#4a231c' : '#8c7e66'}
-        fillOpacity="0.28"
-      />
-      {/* City wall and gate tower silhouette */}
-      <path
-        d="M0 48 L0 39 L135 39 L135 34 L150 34 L150 39 L170 39 L170 34 L185 34 L185 39 L204 39 L204 22 L196 22 L208 14 L220 14 L220 10 L260 10 L260 14 L272 14 L284 22 L276 22 L276 39 L296 39 L296 34 L311 34 L311 39 L331 39 L331 34 L346 34 L346 39 L480 39 L480 48 Z"
-        fill={isCrisis ? '#3b1c17' : '#3a3127'}
-        fillOpacity={isCrisis ? '0.7' : '0.45'}
-      />
-      {/* tiny gate arch */}
-      <path d="M233 48 L233 36 A7 7 0 0 1 247 36 L247 48 Z" fill={isCrisis ? '#d95b2b' : '#f2e8d2'} fillOpacity="0.65" />
-      {/* tiny watchfire dots on crisis */}
-      {isCrisis && (
-        <>
-          <circle cx="158" cy="31" r="2.2" fill="#e86f38" />
-          <circle cx="322" cy="31" r="2.2" fill="#e86f38" />
-          <circle cx="96" cy="36" r="1.8" fill="#e86f38" />
-          <circle cx="386" cy="36" r="1.8" fill="#e86f38" />
-        </>
-      )}
-    </svg>
+    <div className="relative h-14 w-full overflow-hidden">
+      <svg
+        viewBox="0 0 480 62"
+        preserveAspectRatio="xMidYMax slice"
+        className="h-full w-full"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id="skyDynamic" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={skyStart} stopOpacity={isCrisis ? '0.26' : '0.08'} />
+            <stop offset="100%" stopColor={skyStart} stopOpacity={isCrisis ? '0.42' : '0.24'} />
+          </linearGradient>
+        </defs>
+        <rect width="480" height="62" fill="url(#skyDynamic)" />
+
+        {/* Far rolling ink hills */}
+        <path
+          d="M0 44 Q85 20 175 38 T340 28 T480 40 L480 62 L0 62 Z"
+          fill={hillFill}
+          fillOpacity="0.3"
+        />
+
+        {/* Subtle chimney smoke when grain is healthy */}
+        {showSmoke && (
+          <g fill="#f7f0e0">
+            <circle cx="92" cy="40" r="3" className="animate-smoke" />
+            <circle cx="386" cy="40" r="3" className="animate-smoke" style={{ animationDelay: '1.6s' }} />
+          </g>
+        )}
+
+        {/* Circling crows when grain runs scarce or siege begins */}
+        {showCrows && (
+          <g stroke="#241e18" strokeWidth="1.5" fill="none" strokeLinecap="round">
+            <path d="M120 18 Q124 14 128 18 Q132 14 136 18" className="animate-crow" />
+            <path
+              d="M270 14 Q274 10 278 14 Q282 10 286 14"
+              className="animate-crow"
+              style={{ animationDelay: '2.8s' }}
+            />
+          </g>
+        )}
+
+        {/* Side village silhouettes */}
+        <g fill={wallFill} fillOpacity="0.48">
+          <path d="M68 54 L68 46 L94 40 L118 46 L118 54 Z" />
+          <path d="M362 54 L362 46 L388 40 L414 46 L414 54 Z" />
+        </g>
+
+        {/* Warm lantern windows when people's trust is intact */}
+        {showLanterns && (
+          <g fill="#f2b857" fillOpacity="0.85">
+            <rect x="82" y="48" width="4" height="4" rx="0.5" />
+            <rect x="98" y="48" width="4" height="4" rx="0.5" />
+            <rect x="378" y="48" width="4" height="4" rx="0.5" />
+            <rect x="394" y="48" width="4" height="4" rx="0.5" />
+          </g>
+        )}
+
+        {/* Waving banners reflecting army strength */}
+        {flagCount >= 1 && (
+          <g transform="translate(152, 24)">
+            <line x1="0" y1="0" x2="0" y2="20" stroke={wallFill} strokeWidth="1.6" />
+            <path d="M0 1 L12 4.5 L0 8 Z" fill={bannerColor} className="animate-flag" />
+          </g>
+        )}
+        {flagCount >= 2 && (
+          <g transform="translate(326, 24)">
+            <line x1="0" y1="0" x2="0" y2="20" stroke={wallFill} strokeWidth="1.6" />
+            <path d="M0 1 L12 4.5 L0 8 Z" fill={bannerColor} className="animate-flag" style={{ animationDelay: '0.6s' }} />
+          </g>
+        )}
+        {flagCount >= 3 && (
+          <g transform="translate(184, 24)">
+            <line x1="0" y1="0" x2="0" y2="20" stroke={wallFill} strokeWidth="1.6" />
+            <path d="M0 1 L11 4 L0 7 Z" fill="#8f6b32" className="animate-flag" style={{ animationDelay: '1.1s' }} />
+          </g>
+        )}
+        {flagCount >= 4 && (
+          <g transform="translate(294, 24)">
+            <line x1="0" y1="0" x2="0" y2="20" stroke={wallFill} strokeWidth="1.6" />
+            <path d="M0 1 L11 4 L0 7 Z" fill="#8f6b32" className="animate-flag" style={{ animationDelay: '0.3s' }} />
+          </g>
+        )}
+
+        {/* Main city wall and gatehouse */}
+        <path
+          d="M0 62 L0 51 L130 51 L130 44 L146 44 L146 51 L168 51 L168 44 L184 44 L184 51 L202 51 L202 31 L194 31 L208 21 L222 21 L222 15 L258 15 L258 21 L272 21 L286 31 L278 31 L278 51 L296 51 L296 44 L312 44 L312 51 L334 51 L334 44 L350 44 L350 51 L480 51 L480 62 Z"
+          fill={wallFill}
+          fillOpacity={isCrisis ? '0.82' : '0.62'}
+        />
+        {/* Gate arch */}
+        <path
+          d="M232 62 L232 46 A8 8 0 0 1 248 46 L248 62 Z"
+          fill={isCrisis ? '#e0632c' : showLanterns ? '#f5dca4' : '#d2c6ae'}
+          fillOpacity="0.82"
+        />
+
+        {/* Crisis watchfires */}
+        {isCrisis && (
+          <>
+            <circle cx="156" cy="40" r="2.6" fill="#ff7a3d" />
+            <circle cx="322" cy="40" r="2.6" fill="#ff7a3d" />
+            <circle cx="62" cy="44" r="2.2" fill="#ff7a3d" />
+            <circle cx="422" cy="44" r="2.2" fill="#ff7a3d" />
+          </>
+        )}
+      </svg>
+    </div>
   );
 }
 

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { KINGDOM_DEFS } from '../game/catalog';
 import { ALL_ENDINGS, ENDINGS_BY_ID } from '../game/endings';
 import { formatTurnDate, UI_TEXT } from '../game/i18n';
 import { EndingId, Locale, RunSnapshot, SaveData } from '../game/types';
@@ -150,13 +151,14 @@ export function GameOverModal({
 }: GameOverModalProps) {
   const t = UI_TEXT[locale];
   const ending = ENDINGS_BY_ID[snapshot.endingId];
+  const kingdomTitle = KINGDOM_DEFS[snapshot.kingdom].magistrateTitle[locale];
   const [copied, setCopied] = useState(false);
 
   const handleCopyShare = async () => {
     const shareText =
       locale === 'zh'
-        ? `【乱世孤城】我守到了${formatTurnDate(snapshot.turnsSurvived, 'zh')}（${snapshot.turnsSurvived}/48季），解锁结局《${ending.title.zh}》——“${ending.epitaph.zh}”`
-        : `[Last City] Survived ${snapshot.turnsSurvived}/48 seasons (${formatTurnDate(snapshot.turnsSurvived, 'en')}) — Ending: ${ending.title.en} (${ending.epitaph.en})`;
+        ? `【乱世孤城 · ${kingdomTitle}】我守到了${formatTurnDate(snapshot.turnsSurvived, 'zh')}（${snapshot.turnsSurvived}/48季），解锁结局《${ending.title.zh}》——“${ending.epitaph.zh}”`
+        : `[Last City · ${kingdomTitle}] Survived ${snapshot.turnsSurvived}/48 seasons (${formatTurnDate(snapshot.turnsSurvived, 'en')}) — Ending: ${ending.title.en} (${ending.epitaph.en})`;
     try {
       await navigator.clipboard?.writeText(shareText);
     } catch {
@@ -178,7 +180,7 @@ export function GameOverModal({
 
         <div className="flex-1 overflow-y-auto px-5 py-5 text-center">
           <p className="text-xs font-medium tracking-widest text-[#766855]">
-            {ending.isVictory ? t.victoryTag : t.defeatTag} · {t.chronicleTitle}
+            {ending.isVictory ? t.victoryTag : t.defeatTag} · {kingdomTitle}
           </p>
 
           {/* Vermilion / Jade outcome seal */}

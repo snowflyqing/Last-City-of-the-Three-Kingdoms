@@ -6,6 +6,12 @@ export type FactionKey = 'wei' | 'shu' | 'wu';
 
 export type GameScreen = 'title' | 'playing' | 'paused' | 'gameover';
 
+export type AdvisorId = 'quartermaster' | 'tactician' | 'elder';
+
+export type StratagemId = 'empty_fort' | 'borrow_arrows' | 'hidden_passage' | 'chain_plot';
+
+export type DiplomacyActionId = 'gift' | 'market' | 'rumor';
+
 export type PortraitId =
   | 'cao_envoy'
   | 'liu_bei'
@@ -38,12 +44,38 @@ export type Stats = Record<StatKey, number>;
 
 export type FactionMood = Record<FactionKey, number>; // -2 (Hostile) .. +2 (Allied)
 
+export interface KingdomDef {
+  id: FactionKey;
+  seal: { zh: string; en: string };
+  name: { zh: string; en: string };
+  magistrateTitle: { zh: string; en: string };
+  perk: { zh: string; en: string };
+  color: string;
+  initialStats: Stats;
+  initialFactions: FactionMood;
+}
+
+export interface AdvisorDef {
+  id: AdvisorId;
+  seal: { zh: string; en: string };
+  name: { zh: string; en: string };
+  perk: { zh: string; en: string };
+  accent: string;
+}
+
+export interface StratagemDef {
+  id: StratagemId;
+  name: { zh: string; en: string };
+  shortName: { zh: string; en: string };
+  effect: { zh: string; en: string };
+}
+
 export interface ChoiceEffect {
   stats: Partial<Record<StatKey, number>>;
   factions?: Partial<Record<FactionKey, number>>;
   setFlags?: string[];
   clearFlags?: string[];
-  grantStratagem?: number;
+  grantStratagem?: StratagemId;
   advisorTitle?: { zh: string; en: string };
 }
 
@@ -52,6 +84,11 @@ export interface CardChoice {
   stamp: { zh: string; en: string };
   outcomeText: { zh: string; en: string };
   effect: ChoiceEffect;
+}
+
+export interface ThirdChoice extends CardChoice {
+  /** Which starting advisor unlocks this secret scheme (omit = any advisor) */
+  requireAdvisor?: AdvisorId;
 }
 
 export type CardTag = 'hook' | 'chain' | 'easter_egg' | 'crisis' | 'routine' | 'faction';
@@ -65,6 +102,8 @@ export interface EventCard {
   text: { zh: string; en: string };
   left: CardChoice;
   right: CardChoice;
+  /** Optional 3rd hidden/tactical choice unlocked by your starting advisor */
+  third?: ThirdChoice;
   /** Optional story-flag requirement */
   requireFlag?: string;
   /** Excluded if flag is already set */
@@ -98,6 +137,8 @@ export interface DecisionLogItem {
 export interface RunSnapshot {
   endingId: EndingId;
   turnsSurvived: number;
+  kingdom: FactionKey;
+  advisorId: AdvisorId;
   finalStats: Stats;
   finalFactions: FactionMood;
   advisorsRecruited: string[];
@@ -112,15 +153,112 @@ export interface SaveData {
   totalRuns: number;
   locale?: Locale;
   muted?: boolean;
+  preferredAdvisor?: AdvisorId;
+  preferredKingdom?: FactionKey;
+}
+
+export interface ActiveBuff {
+  id: 'empty_fort' | 'borrow_arrows';
+}
+
+export type ActiveBoardView = 'map' | 'defense';
+
+export type NodeType = 'capital' | 'grain' | 'barracks' | 'pass' | 'hub';
+
+export type MapNodeId =
+  | 'jizhou'
+  | 'xuchang'
+  | 'xuzhou'
+  | 'hanzhong'
+  | 'guchang'
+  | 'huainan'
+  | 'chengdu'
+  | 'jingzhou'
+  | 'jianye';
+
+export interface MapNode {
+  id: MapNodeId;
+  name: { zh: string; en: string };
+  type: NodeType;
+  owner: FactionKey;
+  garrison: number; // 1..4
+  /** Normalized SVG coordinates (0..440 x 0..220) */
+  x: number;
+  y: number;
+  neighbors: MapNodeId[];
+  isCapital?: boolean;
+}
+
+export type DefenseLaneId = 'north' | 'west' | 'south';
+
+export type EnemyUnitType = 'cavalry' | 'infantry' | 'siege';
+
+export interface DefenseLane {
+  id: DefenseLaneId;
+  name: { zh: string; en: string };
+  threat: number; // 0..3 (0 = calm this season)
+  unitType: EnemyUnitType;
+  attacker: FactionKey;
+  defenders: number; // assigned garrison tokens (兵符)
+  lastResult?: 'held' | 'breached' | 'calm';
+}
+
+export type ApActionId = 'farm' | 'drill' | 'scout' | 'envoy';
+
+export type TacticId = 'fire' | 'ambush' | 'fortify' | 'charge';
+
+export interface BattleRoundLog {
+  round: number;
+  playerTactic: TacticId;
+  enemyUnit: EnemyUnitType;
+  outcome: 'counter' | 'draw' | 'countered';
+  perfectTiming: boolean;
+  playerDmg: number;
+  enemyDmg: number;
+}
+
+export interface BattleState {
+  targetNodeId: MapNodeId;
+  targetName: { zh: string; en: string };
+  enemyFaction: FactionKey;
+  enemyName: { zh: string; en: string };
+  isDefensiveSiege: boolean;
+  round: number;
+  playerHp: number;
+  playerMaxHp: number;
+  enemyHp: number;
+  enemyMaxHp: number;
+  enemyIntent: EnemyUnitType;
+  scoutRevealed: boolean;
+  logs: BattleRoundLog[];
+  result: 'ongoing' | 'won' | 'lost';
+}
+
+export interface SeasonResolution {
+  turn: number;
+  heldLanes: number;
+  breachedLanes: number;
+  incomeGrain: number;
+  incomeArmy: number;
+  incomeFame: number;
+  winterDrain: number;
+  summary: { zh: string; en: string };
 }
 
 export interface GameState {
   screen: GameScreen;
-  turn: number; // 1..48 (208 Spring -> 220 Winter)
+  turn: number; // 1..48 (208 Spring -> 219 Winter)
   maxTurns: number;
+  kingdom: FactionKey;
+  advisorId: AdvisorId;
   stats: Stats;
   factions: FactionMood;
-  stratagems: number;
+  /** Held named tactical stratagems (max 2) */
+  stratagems: StratagemId[];
+  /** Buff queued for the very next choice resolution */
+  activeBuff: ActiveBuff | null;
+  /** Turns until active diplomacy (遣使) is ready again (0 = ready) */
+  diplomacyCooldown: number;
   adStrategyUsed: boolean;
   streak: number;
   advisors: { zh: string; en: string }[];
@@ -128,15 +266,39 @@ export interface GameState {
   seenCardIds: string[];
   lastCardId: string | null;
   currentCard: EventCard;
+  /** 2-season lookahead queue so players can plan ahead */
+  upcomingCards: EventCard[];
   highlights: DecisionLogItem[];
   lastOutcome: {
-    side: 'left' | 'right';
+    side: 'left' | 'right' | 'third';
     stamp: { zh: string; en: string };
     text: { zh: string; en: string };
     statDeltas: Partial<Record<StatKey, number>>;
     advisorGained?: { zh: string; en: string };
-    stratagemGained?: boolean;
+    stratagemGained?: StratagemId;
   } | null;
   snapshot: RunSnapshot | null;
   hostileTriggered: boolean;
+  // ---- Unified 4-system expansion ----
+  boardView: ActiveBoardView;
+  ap: number;
+  maxAp: number;
+  edictResolvedThisTurn: boolean;
+  edictOpen: boolean;
+  /** 9-node Three Kingdoms territory map */
+  mapNodes: MapNode[];
+  selectedNodeId: MapNodeId;
+  /** 3-lane city defense sandbox */
+  defenseLanes: DefenseLane[];
+  garrisonTokens: number; // unassigned 兵符 available to deploy this season
+  totalGarrisonPool: number; // total tokens granted this season
+  scouted: boolean;
+  /** Optional active battle duel modal */
+  battle: BattleState | null;
+  /** Threat target node from an enemy faction (for arrow visualization) */
+  enemyMarchFrom: MapNodeId | null;
+  enemyMarchTo: MapNodeId | null;
+  /** Brief last-season resolution feedback */
+  lastResolution: SeasonResolution | null;
 }
+

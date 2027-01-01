@@ -38,6 +38,18 @@ export function loadSave(): SaveData {
           : 0,
       locale: parsed.locale === 'zh' || parsed.locale === 'en' ? parsed.locale : undefined,
       muted: typeof parsed.muted === 'boolean' ? parsed.muted : undefined,
+      preferredAdvisor:
+        parsed.preferredAdvisor === 'quartermaster' ||
+        parsed.preferredAdvisor === 'tactician' ||
+        parsed.preferredAdvisor === 'elder'
+          ? parsed.preferredAdvisor
+          : undefined,
+      preferredKingdom:
+        parsed.preferredKingdom === 'wei' ||
+        parsed.preferredKingdom === 'shu' ||
+        parsed.preferredKingdom === 'wu'
+          ? parsed.preferredKingdom
+          : undefined,
     };
   } catch {
     return getDefaultSave();
@@ -74,7 +86,12 @@ export function recordRunResult(
 
 export function savePreferences(
   current: SaveData,
-  prefs: { locale?: Locale; muted?: boolean }
+  prefs: {
+    locale?: Locale;
+    muted?: boolean;
+    preferredAdvisor?: SaveData['preferredAdvisor'];
+    preferredKingdom?: SaveData['preferredKingdom'];
+  }
 ): SaveData {
   const next: SaveData = {
     ...current,

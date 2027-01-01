@@ -1,29 +1,63 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { StratagemIcon } from './components/HudIcons';
+import { BattleModal } from './components/BattleModal';
+import { CommandDeck } from './components/CommandDeck';
+import { DefenseBoard } from './components/DefenseBoard';
 import { CityHorizonStrip, MountainBackdrop } from './components/InkArt';
 import { MemorialCard } from './components/MemorialCard';
-import { GameOverModal, GalleryModal, PauseModal } from './components/Modals';
+import { GalleryModal, GameOverModal, PauseModal } from './components/Modals';
+import { TerritoryMap } from './components/TerritoryMap';
 import { TitleScreen } from './components/TitleScreen';
-import { TopHud } from './components/TopHud';
+import { FloatingDelta, TopHud } from './components/TopHud';
 import { sound } from './game/audio';
+import { KINGDOM_DEFS, STRATAGEM_DEFS } from './game/catalog';
 import { ALL_ENDINGS } from './game/endings';
 import {
+  applyApAction,
   applyChoice,
+  assignGarrisonToken,
+  canUseThirdChoice,
+  closeBattle,
   createInitialGameState,
-  grantAdStratagem,
+  endSeason,
+  launchBattleOnNode,
   MAX_TURNS,
-  STREAK_THRESHOLD,
+  playBattleRoundAction,
+  selectMapNode,
+  setBoardView,
+  unassignGarrisonToken,
   useStratagem,
 } from './game/engine';
-import { UI_TEXT } from './game/i18n';
+import { getSeasonKey, UI_TEXT } from './game/i18n';
+import { getAttackableNodes } from './game/map';
 import { detectBrowserLocale, registerAdHook, triggerShowAd } from './game/platform';
 import { loadSave, recordRunResult, savePreferences } from './game/storage';
-import { GameState, Locale, SaveData } from './game/types';
+import {
+  AdvisorId,
+  ApActionId,
+  DefenseLaneId,
+  EndingId,
+  FactionKey,
+  GameState,
+  Locale,
+  MapNodeId,
+  SaveData,
+  StatKey,
+  TacticId,
+} from './game/types';
 
 function shouldAutostart(): boolean {
   if (typeof window === 'undefined') return false;
   return new URLSearchParams(window.location.search).get('autostart') === '1';
 }
+
+const SNOW_FLAKES = [
+  { left: '8%', delay: '0s', size: 3 },
+  { left: '24%', delay: '1.1s', size: 2.5 },
+  { left: '42%', delay: '2.3s', size: 3.2 },
+  { left: '61%', delay: '0.7s', size: 2.6 },
+  { left: '78%', delay: '1.9s', size: 3 },
+  { left: '91%', delay: '3.1s', size: 2.4 },
+];
 
 export default function App() {
   const [saveData, setSaveData] = useState<SaveData>(() => loadSave());
@@ -31,61 +65,87 @@ export default function App() {
     const saved = loadSave();
     return saved.locale ?? detectBrowserLocale();
   });
-  const [muted, setMuted] = useState<boolean>(() => Boolean(loadSave().muted));
-  const [game, setGame] = useState<GameState>(() =>
-    createInitialGameState(shouldAutostart() ? 'playing' : 'title')
+  const [selectedKingdom, setSelectedKingdom] = useState<FactionKey>(
+    () => loadSave().preferredKingdom ?? 'wei'
   );
-  const [previewSide, setPreviewSide] = useState<'left' | 'right' | null>(null);
+  const [selectedAdvisor, setSelectedAdvisor] = useState<AdvisorId>(
+    () => loadSave().preferredAdvisor ?? 'tactician'
+  );
+  const [muted, setMuted] = useState<boolean>(() => Boolean(loadSave().muted));
+  const [game, setGame] = useState<GameState>(() => {
+    const saved = loadSave();
+    const initialAdv = saved.preferredAdvisor ?? 'tactician';
+    const initialKingdom = saved.preferredKingdom ?? 'wei';
+    return createInitialGameState(
+      shouldAutostart() ? 'playing' : 'title',
+      initialAdv,
+      initialKingdom
+    );
+  });
+  const [previewSide, setPreviewSide] = useState<'left' | 'right' | 'third' | null>(null);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const [outcomeFlash, setOutcomeFlash] = useState<{
-    stamp: string;
-    text: string;
-    key: number;
-  } | null>(null);
+  const [slamStamp, setSlamStamp] = useState<{ key: number; text: string } | null>(null);
+  const [shakeKey, setShakeKey] = useState(0);
+  const [floatingDelta, setFloatingDelta] = useState<FloatingDelta | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
-  const outcomeTimerRef = useRef<number | null>(null);
-  const flashKeyRef = useRef(0);
+  const slamTimerRef = useRef<number | null>(null);
+  const floatTimerRef = useRef<number | null>(null);
+  const seqRef = useRef(0);
   const saveRef = useRef(saveData);
   saveRef.current = saveData;
 
   const t = UI_TEXT[locale];
+  const season = getSeasonKey(game.turn);
 
-  // Register H5 platform ad hook once
   useEffect(() => {
     registerAdHook();
   }, []);
 
-  // Sync mute state to Web Audio engine
   useEffect(() => {
     sound.setMuted(muted);
   }, [muted]);
 
-  // Mirror state machine to document.body.dataset.state
   useEffect(() => {
     document.body.dataset.state = game.screen;
   }, [game.screen]);
 
+  const triggerJuice = useCallback(
+    (stamp: string | null, deltas: Partial<Record<StatKey, number>>, heavy = false) => {
+      seqRef.current += 1;
+      const k = seqRef.current;
+      if (stamp) {
+        if (slamTimerRef.current !== null) window.clearTimeout(slamTimerRef.current);
+        setSlamStamp({ key: k, text: stamp });
+        slamTimerRef.current = window.setTimeout(() => setSlamStamp(null), 440);
+      }
+      if (Object.keys(deltas).length > 0) {
+        if (floatTimerRef.current !== null) window.clearTimeout(floatTimerRef.current);
+        setFloatingDelta({ key: k, deltas });
+        floatTimerRef.current = window.setTimeout(() => setFloatingDelta(null), 1000);
+      }
+      if (heavy) setShakeKey(k);
+    },
+    []
+  );
+
   const showToast = useCallback((message: string) => {
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-    }
+    if (!message) return;
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     setToast(message);
-    toastTimerRef.current = window.setTimeout(() => {
-      setToast(null);
-    }, 2200);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2200);
   }, []);
 
-  const flashOutcome = useCallback((stamp: string, text: string) => {
-    if (outcomeTimerRef.current !== null) {
-      window.clearTimeout(outcomeTimerRef.current);
-    }
-    flashKeyRef.current += 1;
-    setOutcomeFlash({ stamp, text, key: flashKeyRef.current });
-    outcomeTimerRef.current = window.setTimeout(() => {
-      setOutcomeFlash(null);
-    }, 1900);
+  const finalizeGameOver = useCallback((turnsSurvived: number, endingId: EndingId) => {
+    const { next, isNewBest, isNewEnding } = recordRunResult(
+      saveRef.current,
+      turnsSurvived,
+      endingId
+    );
+    saveRef.current = next;
+    setSaveData(next);
+    return { isNewBest, isNewEnding };
   }, []);
 
   const handleToggleLocale = useCallback(() => {
@@ -104,106 +164,190 @@ export default function App() {
     });
   }, []);
 
+  const handleSelectKingdom = useCallback((id: FactionKey) => {
+    setSelectedKingdom(id);
+    setSaveData((s) => savePreferences(s, { preferredKingdom: id }));
+  }, []);
+
+  const handleSelectAdvisor = useCallback((id: AdvisorId) => {
+    setSelectedAdvisor(id);
+    setSaveData((s) => savePreferences(s, { preferredAdvisor: id }));
+  }, []);
+
   const startFreshRun = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
     setGalleryOpen(false);
     setPreviewSide(null);
-    setOutcomeFlash(null);
+    setSlamStamp(null);
+    setFloatingDelta(null);
+    setToast(null);
     sound.playCardFlip();
-    setGame(createInitialGameState('playing'));
-  }, []);
-
-  const handleStart = useCallback(() => {
-    startFreshRun();
-  }, [startFreshRun]);
+    setGame(createInitialGameState('playing', selectedAdvisor, selectedKingdom));
+  }, [selectedAdvisor, selectedKingdom]);
 
   const handlePlayAgain = useCallback(async () => {
     await triggerShowAd('restart');
     startFreshRun();
   }, [startFreshRun]);
 
+  // --- Memorial Edict Card Resolution ---
   const handleChoose = useCallback(
-    (side: 'left' | 'right') => {
+    (side: 'left' | 'right' | 'third') => {
       if (galleryOpen) return;
       setPreviewSide(null);
       setGame((prev) => {
         if (prev.screen !== 'playing') return prev;
         const result = applyChoice(prev, side);
-        const choice = side === 'left' ? prev.currentCard.left : prev.currentCard.right;
+        const choice =
+          side === 'third' && prev.currentCard.third
+            ? prev.currentCard.third
+            : side === 'right'
+              ? prev.currentCard.right
+              : prev.currentCard.left;
+
         sound.playStampSeal();
-        const extras: string[] = [];
-        if (result.pressure.winterHit) {
-          extras.push(`${UI_TEXT[locale].winterNote} ${prev.turn >= 24 ? '-5' : '-4'}`);
-        }
-        if (result.pressure.hostileFactions.length > 0) {
-          extras.push(`${UI_TEXT[locale].hostileRaidNote} ×${result.pressure.hostileFactions.length}`);
-        }
-        const combinedText =
-          extras.length > 0
-            ? `${choice.outcomeText[locale]} (${extras.join(' · ')})`
-            : choice.outcomeText[locale];
-        flashOutcome(choice.stamp[locale], combinedText);
+        triggerJuice(choice.stamp[locale], result.state.lastOutcome?.statDeltas ?? {}, result.ended || side === 'third');
+        showToast(`${choice.stamp[locale]} · ${choice.outcomeText[locale]}`);
 
         if (result.ended && result.endingId && result.state.snapshot) {
-          const isVictory = result.endingId.startsWith('victory');
-          if (isVictory) {
-            sound.playChime(true);
-          } else {
-            sound.playDrum();
-          }
-          const { next, isNewBest, isNewEnding } = recordRunResult(
-            saveRef.current,
-            result.state.snapshot.turnsSurvived,
-            result.endingId
-          );
-          saveRef.current = next;
-          setSaveData(next);
-          return {
-            ...result.state,
-            snapshot: {
-              ...result.state.snapshot,
-              isNewBest,
-              isNewEnding,
-            },
-          };
+          if (result.endingId.startsWith('victory')) sound.playChime(true);
+          else sound.playDrum();
+          const meta = finalizeGameOver(result.state.snapshot.turnsSurvived, result.endingId);
+          return { ...result.state, snapshot: { ...result.state.snapshot, ...meta } };
         }
-
-        if (result.state.turn >= MAX_TURNS - 3 && prev.turn < MAX_TURNS - 3) {
-          sound.playDrum();
-        } else if (result.advisorJoined) {
+        if (result.advisorJoined || result.stratagemGranted) {
           sound.playChime(false);
-          showToast(UI_TEXT[locale].advisorJoinedToast);
-        } else if (result.pressure.hostileFactions.length > 0) {
-          sound.playDrum();
-        } else {
-          sound.playCardFlip();
         }
-
         return result.state;
       });
     },
-    [flashOutcome, galleryOpen, locale, showToast]
+    [finalizeGameOver, galleryOpen, locale, showToast, triggerJuice]
   );
 
-  const handleUseStratagem = useCallback(() => {
-    if (game.screen !== 'playing' || game.stratagems <= 0 || galleryOpen) return;
-    sound.playChime(false);
-    setPreviewSide(null);
-    setGame((prev) => useStratagem(prev));
-    showToast(UI_TEXT[locale].stratagemUsedToast);
-  }, [game.screen, game.stratagems, galleryOpen, locale, showToast]);
+  // --- AP Free-Order Actions ---
+  const handleApAction = useCallback(
+    (action: ApActionId) => {
+      setGame((prev) => {
+        const res = applyApAction(prev, action);
+        if (res.state === prev) return prev;
+        sound.playCardFlip();
+        triggerJuice(null, res.deltas, res.ended);
+        showToast(locale === 'zh' ? res.toastZh : res.toastEn);
 
-  const handleAdStratagem = useCallback(async () => {
-    if (game.screen !== 'playing' || game.adStrategyUsed) return;
-    const ok = await triggerShowAd('stratagem_reward');
-    if (ok) {
-      sound.playChime(false);
-      setGame((prev) => grantAdStratagem(prev));
-      showToast(UI_TEXT[locale].advisorJoinedToast);
-    }
-  }, [game.screen, game.adStrategyUsed, locale, showToast]);
+        if (res.ended && res.endingId && res.state.snapshot) {
+          sound.playDrum();
+          const meta = finalizeGameOver(res.state.snapshot.turnsSurvived, res.endingId);
+          return { ...res.state, snapshot: { ...res.state.snapshot, ...meta } };
+        }
+        return res.state;
+      });
+    },
+    [finalizeGameOver, locale, showToast, triggerJuice]
+  );
+
+  // --- Defense Token Deploy/Recall ---
+  const handleAssignToken = useCallback((laneId: DefenseLaneId) => {
+    sound.playStampSeal();
+    setGame((prev) => assignGarrisonToken(prev, laneId));
+  }, []);
+
+  const handleUnassignToken = useCallback((laneId: DefenseLaneId) => {
+    sound.playCardFlip();
+    setGame((prev) => unassignGarrisonToken(prev, laneId));
+  }, []);
+
+  // --- Map & Battle Clash Duel ---
+  const handleAttackNode = useCallback(
+    (nodeId: MapNodeId) => {
+      sound.playDrum();
+      setGame((prev) => {
+        const res = launchBattleOnNode(prev, nodeId);
+        if (!res.started) {
+          showToast(locale === 'zh' ? '令箭不足或城池不接壤' : 'No AP or unreachable city');
+        }
+        return res.state;
+      });
+    },
+    [locale, showToast]
+  );
+
+  const handleFocusAttack = useCallback(() => {
+    setGame((prev) => {
+      const targets = getAttackableNodes(prev.mapNodes, prev.kingdom);
+      if (targets.length === 0) return prev;
+      const chosen =
+        targets.find((n) => n.id === prev.selectedNodeId) ?? targets[0];
+      sound.playDrum();
+      return launchBattleOnNode({ ...prev, boardView: 'map' }, chosen.id).state;
+    });
+  }, []);
+
+  const handlePlayBattleRound = useCallback(
+    (tactic: TacticId, perfectTiming: boolean) => {
+      setGame((prev) => {
+        const res = playBattleRoundAction(prev, tactic, perfectTiming);
+        if (perfectTiming) sound.playChime(false);
+        else sound.playStampSeal();
+
+        if (res.ended && res.endingId && res.state.snapshot) {
+          const isVic = res.endingId.startsWith('victory');
+          if (isVic) sound.playChime(true);
+          else sound.playDrum();
+          const meta = finalizeGameOver(res.state.snapshot.turnsSurvived, res.endingId);
+          return { ...res.state, snapshot: { ...res.state.snapshot, ...meta } };
+        }
+        if (res.capturedNode) {
+          sound.playChime(true);
+          showToast(locale === 'zh' ? '攻克重镇！疆域扩张' : 'City captured!');
+        }
+        return res.state;
+      });
+    },
+    [finalizeGameOver, locale, showToast]
+  );
+
+  const handleUseStratagem = useCallback(
+    (idx: number) => {
+      setGame((prev) => {
+        const res = useStratagem(prev, idx);
+        if (!res.usedId) return prev;
+        sound.playChime(false);
+        const def = STRATAGEM_DEFS[res.usedId];
+        triggerJuice(def.shortName[locale], res.deltas, false);
+        showToast(`${def.name[locale]} · ${def.effect[locale]}`);
+        return res.state;
+      });
+    },
+    [locale, showToast, triggerJuice]
+  );
+
+  const handleEndSeason = useCallback(() => {
+    setGame((prev) => {
+      if (prev.screen !== 'playing' || prev.battle || prev.edictOpen) return prev;
+      const res = endSeason(prev);
+      if (res.resolution.breachedLanes > 0) {
+        sound.playDrum();
+      } else {
+        sound.playStampSeal();
+      }
+      triggerJuice(
+        res.resolution.breachedLanes > 0 ? (locale === 'zh' ? '破城' : 'BREACH') : locale === 'zh' ? '守稳' : 'HELD',
+        res.deltas,
+        res.ended || res.resolution.breachedLanes > 0
+      );
+      showToast(res.resolution.summary[locale]);
+
+      if (res.ended && res.endingId && res.state.snapshot) {
+        if (res.endingId.startsWith('victory')) sound.playChime(true);
+        else sound.playDrum();
+        const meta = finalizeGameOver(res.state.snapshot.turnsSurvived, res.endingId);
+        return { ...res.state, snapshot: { ...res.state.snapshot, ...meta } };
+      }
+      return res.state;
+    });
+  }, [finalizeGameOver, locale, showToast, triggerJuice]);
 
   const handlePauseToggle = useCallback(() => {
     setGame((prev) => {
@@ -213,22 +357,37 @@ export default function App() {
     });
   }, []);
 
-  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (galleryOpen) {
         if (e.key === 'Escape') setGalleryOpen(false);
         return;
       }
-
-      if (game.screen === 'title') {
-        if (e.key === 'Enter' || e.key === ' ') {
+      if (game.battle) {
+        if (e.key === 'Escape') setGame((p) => closeBattle(p));
+        return;
+      }
+      if (game.edictOpen && game.screen === 'playing') {
+        if (e.key === 'Escape') setGame((p) => ({ ...p, edictOpen: false }));
+        else if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'a') {
           e.preventDefault();
-          handleStart();
+          handleChoose('left');
+        } else if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'd') {
+          e.preventDefault();
+          handleChoose('right');
+        } else if (e.key === 'ArrowUp' && canUseThirdChoice(game.currentCard, game.advisorId)) {
+          e.preventDefault();
+          handleChoose('third');
         }
         return;
       }
-
+      if (game.screen === 'title') {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          startFreshRun();
+        }
+        return;
+      }
       if (game.screen === 'paused') {
         if (e.key === 'Escape' || e.key.toLowerCase() === 'p') {
           e.preventDefault();
@@ -236,7 +395,6 @@ export default function App() {
         }
         return;
       }
-
       if (game.screen === 'gameover') {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
@@ -245,17 +403,7 @@ export default function App() {
         return;
       }
 
-      // Active play shortcuts
-      if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'a') {
-        e.preventDefault();
-        handleChoose('left');
-      } else if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'd') {
-        e.preventDefault();
-        handleChoose('right');
-      } else if (e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        handleUseStratagem();
-      } else if (e.key === 'Escape' || e.key.toLowerCase() === 'p') {
+      if (e.key === 'Escape' || e.key.toLowerCase() === 'p') {
         e.preventDefault();
         handlePauseToggle();
       } else if (e.key.toLowerCase() === 'm') {
@@ -271,18 +419,22 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     galleryOpen,
+    game.advisorId,
+    game.battle,
+    game.currentCard,
+    game.edictOpen,
     game.screen,
     handleChoose,
     handlePauseToggle,
     handlePlayAgain,
-    handleStart,
     handleToggleMute,
-    handleUseStratagem,
     startFreshRun,
   ]);
 
   const isFinalCrisis = game.turn >= MAX_TURNS - 3;
-  const isWinterTurn = game.turn % 4 === 0;
+  const hasThird = canUseThirdChoice(game.currentCard, game.advisorId);
+  const canAttackAny = getAttackableNodes(game.mapNodes, game.kingdom).length > 0;
+  const breachedLaneCount = game.defenseLanes.filter((l) => l.threat > l.defenders).length;
   const anyCritical =
     game.stats.grain <= 18 ||
     game.stats.grain >= 82 ||
@@ -297,18 +449,29 @@ export default function App() {
     <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#1b1712] sm:px-4 sm:py-4">
       <MountainBackdrop />
 
-      {/* Centered portrait H5 scroll frame (full viewport on phone, framed 480×800 scroll on desktop) */}
       <div
-        className="paper-surface relative z-10 flex h-[100dvh] w-full max-w-[480px] flex-col overflow-hidden shadow-[0_28px_80px_rgba(0,0,0,0.62)] sm:h-[min(812px,94vh)] sm:rounded-xl sm:border sm:border-[#8f7b58]/50"
+        key={shakeKey > 0 ? `shake-${shakeKey % 2}` : 'scroll-root'}
+        className={`paper-surface ${game.screen === 'playing' ? `season-${season}` : ''} ${
+          shakeKey > 0 ? 'animate-scroll-shake' : ''
+        } relative z-10 flex h-[100dvh] w-full max-w-[480px] flex-col overflow-hidden shadow-[0_28px_80px_rgba(0,0,0,0.62)] sm:h-[min(820px,95vh)] sm:rounded-xl sm:border sm:border-[#8f7b58]/50`}
       >
-        {/* Subtle crisis edge vignette */}
+        {game.screen === 'playing' && season === 'winter' && (
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+            {SNOW_FLAKES.map((flake, i) => (
+              <span
+                key={i}
+                className="animate-snow absolute top-0 rounded-full bg-white/80"
+                style={{ left: flake.left, width: flake.size, height: flake.size, animationDelay: flake.delay }}
+              />
+            ))}
+          </div>
+        )}
+
         {(isFinalCrisis || anyCritical) && game.screen === 'playing' && (
           <div
             aria-hidden="true"
             className="animate-crisis-vignette pointer-events-none absolute inset-0 z-30"
-            style={{
-              boxShadow: 'inset 0 0 64px rgba(168, 43, 32, 0.36)',
-            }}
+            style={{ boxShadow: 'inset 0 0 64px rgba(168, 43, 32, 0.36)' }}
           />
         )}
 
@@ -317,22 +480,29 @@ export default function App() {
             locale={locale}
             muted={muted}
             saveData={saveData}
+            selectedKingdom={selectedKingdom}
+            selectedAdvisor={selectedAdvisor}
             totalEndings={ALL_ENDINGS.length}
-            onStart={handleStart}
+            onSelectKingdom={handleSelectKingdom}
+            onSelectAdvisor={handleSelectAdvisor}
+            onStart={startFreshRun}
             onToggleLocale={handleToggleLocale}
             onToggleMute={handleToggleMute}
             onOpenGallery={() => setGalleryOpen(true)}
           />
         ) : (
-          <div className="relative flex h-full flex-col justify-between">
+          <div className="relative flex h-full flex-col justify-between overflow-hidden">
             <TopHud
               locale={locale}
+              kingdom={game.kingdom}
               turn={game.turn}
               maxTurns={game.maxTurns}
               stats={game.stats}
               factions={game.factions}
+              upcomingCards={game.upcomingCards}
               previewSide={previewSide}
               currentCard={game.currentCard}
+              floatingDelta={floatingDelta}
               muted={muted}
               onToggleLocale={handleToggleLocale}
               onToggleMute={handleToggleMute}
@@ -341,131 +511,179 @@ export default function App() {
               onRestart={startFreshRun}
             />
 
-            {/* Subtle outcome flash directly under the factions strip */}
-            <div className="flex h-7 items-center justify-center px-4">
-              {outcomeFlash ? (
-                <div
-                  key={outcomeFlash.key}
-                  className="animate-toast flex max-w-full items-center gap-2 text-xs text-[#463c30]"
+            {/* Board View Switcher: 九州疆域 (Map) / 孤城布防 (Defense) */}
+            <div className="mx-3 mt-1.5 flex items-center justify-between gap-2">
+              <div className="grid flex-1 grid-cols-2 gap-1 rounded-md border border-[#8f7b58]/35 bg-[#e6d7b7]/70 p-0.5">
+                <button
+                  type="button"
+                  data-testid="tab-map"
+                  onClick={() => setGame((p) => setBoardView(p, 'map'))}
+                  className={`font-display min-h-[30px] rounded px-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    game.boardView === 'map'
+                      ? 'bg-[#f7f0e0] text-[#1e1a16] shadow-sm'
+                      : 'text-[#6a5b48] hover:text-[#1e1a16]'
+                  }`}
                 >
-                  <span className="font-display rounded-sm border border-[#a82b20] bg-[#a82b20]/10 px-1.5 py-0.5 text-[11px] font-bold text-[#a82b20] shrink-0">
-                    {outcomeFlash.stamp}
-                  </span>
-                  <span className="truncate">{outcomeFlash.text}</span>
-                </div>
-              ) : toast ? (
-                <div className="animate-toast rounded bg-[#2f5a44] px-3 py-0.5 text-xs font-medium text-[#f7f0e0]">
-                  {toast}
-                </div>
+                  {locale === 'zh' ? '九州疆域 · 夺城' : 'Realm Map'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="tab-defense"
+                  onClick={() => setGame((p) => setBoardView(p, 'defense'))}
+                  className={`font-display min-h-[30px] rounded px-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    game.boardView === 'defense'
+                      ? 'bg-[#f7f0e0] text-[#1e1a16] shadow-sm'
+                      : 'text-[#6a5b48] hover:text-[#1e1a16]'
+                  }`}
+                >
+                  {locale === 'zh'
+                    ? `城防布阵${breachedLaneCount > 0 ? ` (${breachedLaneCount}急)` : ''}`
+                    : `Defense${breachedLaneCount > 0 ? ` (${breachedLaneCount}!)` : ''}`}
+                </button>
+              </div>
+            </div>
+
+            {/* Interactive Dual Board Area (Map or 3-Lane Defense Sandbox) */}
+            <div className="relative flex-1 min-h-[210px] overflow-hidden">
+              {game.boardView === 'map' ? (
+                <TerritoryMap
+                  locale={locale}
+                  kingdom={game.kingdom}
+                  nodes={game.mapNodes}
+                  selectedNodeId={game.selectedNodeId}
+                  enemyMarchFrom={game.enemyMarchFrom}
+                  enemyMarchTo={game.enemyMarchTo}
+                  ap={game.ap}
+                  onSelectNode={(id) => setGame((p) => selectMapNode(p, id))}
+                  onAttackNode={handleAttackNode}
+                />
               ) : (
-                <div className="flex items-center gap-3 text-[11px] text-[#7a6b56] tabular-nums">
-                  <span>
-                    {t.streakLabel} {game.streak}/{STREAK_THRESHOLD}
-                  </span>
-                  {isWinterTurn && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-semibold text-[#a82b20]">
-                        {t.winterNote} {game.turn >= 24 ? '-5' : '-4'}
-                      </span>
-                    </>
-                  )}
-                  {game.advisors.length > 0 && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="text-[#35594f] font-medium">
-                        {t.advisorBadge}: {game.advisors[game.advisors.length - 1][locale]}
-                      </span>
-                    </>
-                  )}
+                <DefenseBoard
+                  locale={locale}
+                  kingdom={game.kingdom}
+                  lanes={game.defenseLanes}
+                  garrisonTokens={game.garrisonTokens}
+                  totalPool={game.totalGarrisonPool}
+                  scouted={game.scouted}
+                  onAssign={handleAssignToken}
+                  onUnassign={handleUnassignToken}
+                />
+              )}
+
+              {/* Transient feedback toast anchored inside board */}
+              {toast && (
+                <div className="animate-toast pointer-events-none absolute bottom-1.5 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded bg-[#231d17]/90 px-3 py-1 text-[11px] font-medium text-[#f7f0e0] shadow-lg">
+                  {toast}
                 </div>
               )}
             </div>
 
-            {/* Central draggable memorial card */}
-            <MemorialCard
-              card={game.currentCard}
-              turn={game.turn}
+            {/* 3-AP Command Deck */}
+            <CommandDeck
               locale={locale}
-              isFinalCrisis={isFinalCrisis}
-              onPreviewChange={setPreviewSide}
-              onChoose={handleChoose}
+              ap={game.ap}
+              maxAp={game.maxAp}
+              edictResolved={game.edictResolvedThisTurn}
+              scouted={game.scouted}
+              stratagems={game.stratagems}
+              canAttackAny={canAttackAny}
+              onApAction={handleApAction}
+              onOpenEdict={() => setGame((p) => ({ ...p, edictOpen: true }))}
+              onFocusAttack={handleFocusAttack}
+              onUseStratagem={handleUseStratagem}
+              onEndSeason={handleEndSeason}
             />
 
-            {/* Bottom dual-choice buttons + Stratagem dock */}
-            <footer className="shrink-0 px-4 pt-1 pb-2">
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onMouseEnter={() => setPreviewSide('left')}
-                  onMouseLeave={() => setPreviewSide(null)}
-                  onFocus={() => setPreviewSide('left')}
-                  onBlur={() => setPreviewSide(null)}
-                  onClick={() => handleChoose('left')}
-                  className="font-display flex min-h-[50px] flex-col items-center justify-center rounded-lg border-2 border-[#8f7b58]/55 bg-[#f7f0e0] px-3 py-1.5 text-[#1e1a16] shadow-sm transition-all duration-150 hover:border-[#a82b20] hover:bg-[#fffaf0] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-[#a82b20] cursor-pointer"
-                >
-                  <span className="text-[15px] font-bold leading-tight">
-                    {game.currentCard.left.label[locale]}
-                  </span>
-                  <span className="mt-0.5 text-[10px] font-medium text-[#766855]">
-                    {t.swipeLeftHint} · ←
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onMouseEnter={() => setPreviewSide('right')}
-                  onMouseLeave={() => setPreviewSide(null)}
-                  onFocus={() => setPreviewSide('right')}
-                  onBlur={() => setPreviewSide(null)}
-                  onClick={() => handleChoose('right')}
-                  className="font-display flex min-h-[50px] flex-col items-center justify-center rounded-lg border-2 border-[#8f7b58]/55 bg-[#f7f0e0] px-3 py-1.5 text-[#1e1a16] shadow-sm transition-all duration-150 hover:border-[#a82b20] hover:bg-[#fffaf0] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-[#a82b20] cursor-pointer"
-                >
-                  <span className="text-[15px] font-bold leading-tight">
-                    {game.currentCard.right.label[locale]}
-                  </span>
-                  <span className="mt-0.5 text-[10px] font-medium text-[#766855]">
-                    {t.swipeRightHint} · →
-                  </span>
-                </button>
-              </div>
-
-              {/* Stratagem silk pouch control (or ad refill hook once empty) */}
-              <div className="mt-2.5 flex items-center justify-center">
-                {game.stratagems > 0 ? (
-                  <button
-                    type="button"
-                    onClick={handleUseStratagem}
-                    title={t.stratagemHint}
-                    className="inline-flex min-h-[38px] items-center gap-2 rounded-md border border-[#35594f]/45 bg-[#35594f]/10 px-4 py-1 text-xs font-semibold text-[#23433b] transition-colors hover:bg-[#35594f]/18 focus-visible:outline-2 focus-visible:outline-[#35594f] cursor-pointer whitespace-nowrap"
-                  >
-                    <StratagemIcon className="h-4 w-4 text-[#2f5a44]" />
-                    <span>{t.stratagemBtn}</span>
-                    <span className="tabular-nums font-bold">×{game.stratagems}</span>
-                  </button>
-                ) : !game.adStrategyUsed ? (
-                  <button
-                    type="button"
-                    onClick={handleAdStratagem}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-[#8f6b32]/50 bg-[#8f6b32]/10 px-4 py-1 text-xs font-semibold text-[#6f4f1c] transition-colors hover:bg-[#8f6b32]/20 cursor-pointer whitespace-nowrap"
-                  >
-                    <StratagemIcon className="h-4 w-4" />
-                    <span>{t.stratagemAdBtn}</span>
-                  </button>
-                ) : (
-                  <span className="text-[11px] text-[#8a7a64]">{t.stratagemBtn} ×0</span>
-                )}
-              </div>
-            </footer>
-
             <div className="shrink-0">
-              <CityHorizonStrip isCrisis={isFinalCrisis} />
+              <CityHorizonStrip
+                isCrisis={isFinalCrisis}
+                season={season}
+                stats={game.stats}
+                bannerColor={KINGDOM_DEFS[game.kingdom].color}
+              />
               <div className="bamboo-strip-top h-2 w-full" />
             </div>
           </div>
         )}
 
-        {/* Modals */}
+        {/* Memorial Edict Drawer Overlay (0 AP, swipe or tap!) */}
+        {game.screen === 'playing' && game.edictOpen && !game.battle && (
+          <div
+            className="fixed inset-0 z-40 flex items-center justify-center bg-[#181410]/74 p-3"
+            role="dialog"
+            aria-modal="true"
+            aria-label={locale === 'zh' ? '批阅奏折' : 'Imperial Edict'}
+          >
+            <div className="paper-surface flex w-full max-w-[430px] flex-col rounded-xl border-2 border-[#8f7b58]/55 shadow-2xl overflow-hidden">
+              <div className="bamboo-strip-top h-2 w-full" />
+              <div className="flex items-center justify-between border-b border-[#8f7b58]/25 px-4 py-2">
+                <span className="font-display text-sm font-bold text-[#1e1a16]">
+                  {locale === 'zh' ? '本季奏折（0令箭 · 随时批阅）' : 'Season Edict (Free)'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setGame((p) => ({ ...p, edictOpen: false }))}
+                  className="rounded border border-[#8f7b58]/40 bg-[#f7f0e0] px-2.5 py-0.5 text-xs font-semibold text-[#3b3228] cursor-pointer"
+                >
+                  {t.close}
+                </button>
+              </div>
+
+              <div className="py-2">
+                <MemorialCard
+                  card={game.currentCard}
+                  turn={game.turn}
+                  locale={locale}
+                  isFinalCrisis={isFinalCrisis}
+                  activeBuff={game.activeBuff}
+                  slamStamp={slamStamp}
+                  onPreviewChange={setPreviewSide}
+                  onChoose={handleChoose}
+                />
+              </div>
+
+              <div className="px-4 pb-3">
+                {hasThird && game.currentCard.third && (
+                  <button
+                    type="button"
+                    onClick={() => handleChoose('third')}
+                    className="font-display mb-2 flex min-h-[38px] w-full items-center justify-center gap-2 rounded-lg border border-[#8f6b32] bg-[#f4e5c3] px-3 text-sm font-bold text-[#614213] hover:bg-[#efe0b6] cursor-pointer"
+                  >
+                    <span className="text-[10.5px] uppercase text-[#8a3a26]">{t.thirdChoiceTag} · ↑</span>
+                    <span>{game.currentCard.third.label[locale]}</span>
+                  </button>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleChoose('left')}
+                    className="font-display min-h-[44px] rounded-lg border-2 border-[#8f7b58]/55 bg-[#f7f0e0] px-2 text-sm font-bold text-[#1e1a16] hover:border-[#a82b20] cursor-pointer"
+                  >
+                    {game.currentCard.left.label[locale]}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleChoose('right')}
+                    className="font-display min-h-[44px] rounded-lg border-2 border-[#8f7b58]/55 bg-[#f7f0e0] px-2 text-sm font-bold text-[#1e1a16] hover:border-[#a82b20] cursor-pointer"
+                  >
+                    {game.currentCard.right.label[locale]}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Battle Clash Duel Modal */}
+        {game.screen === 'playing' && game.battle && (
+          <BattleModal
+            locale={locale}
+            battle={game.battle}
+            onPlayRound={handlePlayBattleRound}
+            onClose={() => setGame((p) => closeBattle(p))}
+          />
+        )}
+
         {game.screen === 'paused' && !galleryOpen && (
           <PauseModal
             locale={locale}
@@ -473,7 +691,7 @@ export default function App() {
             onRestart={startFreshRun}
             onTitle={() => {
               setPreviewSide(null);
-              setGame(createInitialGameState('title'));
+              setGame(createInitialGameState('title', selectedAdvisor, selectedKingdom));
             }}
           />
         )}

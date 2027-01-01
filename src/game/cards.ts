@@ -41,6 +41,17 @@ export const EVENT_CARDS: EventCard[] = [
         setFlags: ['cao_first_refuse'],
       },
     },
+    third: {
+      requireAdvisor: 'tactician',
+      label: { zh: '掺沙交粮', en: 'Mix Chaff & Sand' },
+      stamp: { zh: '诈', en: 'TRICK' },
+      outcomeText: { zh: '账面足额交付，实则暗留半仓好米。', en: 'Ledger looks full; half the good millet stays home.' },
+      effect: {
+        stats: { grain: 4, fame: -6, army: 4 },
+        factions: { wei: 0, shu: 1 },
+        setFlags: ['cao_first_refuse'],
+      },
+    },
   },
 
   // === Story Chain 1: 刘备借城 → 借荆州不还 ===
@@ -75,6 +86,17 @@ export const EVENT_CARDS: EventCard[] = [
       effect: {
         stats: { grain: -6, army: 4, fame: -6 },
         factions: { shu: 0 },
+      },
+    },
+    third: {
+      requireAdvisor: 'elder',
+      label: { zh: '结义安民', en: 'Share Half-Hall' },
+      stamp: { zh: '义', en: 'BOND' },
+      outcomeText: { zh: '仅纳老弱入城、青壮协防，各方赞佩。', en: 'Elders enter, youths guard the wall—praised by all.' },
+      effect: {
+        stats: { grain: -4, people: 10, army: 6, fame: 6 },
+        factions: { shu: 1 },
+        setFlags: ['liu_lent_once'],
       },
     },
   },
@@ -169,7 +191,7 @@ export const EVENT_CARDS: EventCard[] = [
       effect: {
         stats: { army: 12, fame: -6, grain: -4 },
         setFlags: ['xun_guest_done'],
-        grantStratagem: 1,
+        grantStratagem: 'chain_plot',
         advisorTitle: { zh: '颍川旧吏', en: 'Clerk of Yingchuan' },
       },
     },
@@ -239,7 +261,7 @@ export const EVENT_CARDS: EventCard[] = [
         stats: { grain: 16, army: 6, fame: 8 },
         factions: { wu: 1, wei: -1 },
         setFlags: ['east_wind_used'],
-        grantStratagem: 1,
+        grantStratagem: 'borrow_arrows',
         advisorTitle: { zh: '江夏布衣', en: 'Star Reader' },
       },
     },
@@ -669,6 +691,15 @@ export const EVENT_CARDS: EventCard[] = [
       outcomeText: { zh: '虽费些军资，城内总算相安无事。', en: 'Costly, yet peace holds between rich and poor.' },
       effect: {
         stats: { grain: -6, army: -4, fame: 10 },
+      },
+    },
+    third: {
+      requireAdvisor: 'quartermaster',
+      label: { zh: '以盐易谷', en: 'Salt-for-Grain Swap' },
+      stamp: { zh: '易', en: 'SWAP' },
+      outcomeText: { zh: '借官盐平价换谷，豪族不敢再抬价。', en: 'State salt undercuts the hoarding clans cleanly.' },
+      effect: {
+        stats: { grain: 10, people: 6, fame: 4 },
       },
     },
   },
@@ -1234,6 +1265,15 @@ export const EVENT_CARDS: EventCard[] = [
       effect: {
         stats: { army: -10, people: 8, fame: 10 },
         factions: { wei: -1 },
+      },
+    },
+    third: {
+      label: { zh: '焚草虚张', en: 'Light False Beacons' },
+      stamp: { zh: '疑', en: 'FEINT' },
+      outcomeText: { zh: '四山齐燃疑兵烽火，敌军退舍十里！', en: 'False beacons ring every ridge; Wei hesitates!' },
+      effect: {
+        stats: { grain: -5, army: 6, fame: 8 },
+        factions: { wei: 0 },
       },
     },
   },
