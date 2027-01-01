@@ -1,0 +1,6 @@
+{
+  "name": "乱世孤城 · Last City",
+  "description": "An ink-wash Three Kingdoms survival card game. Balance grain, people, army, and fame through 48 seasons from 208 to 220 AD.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

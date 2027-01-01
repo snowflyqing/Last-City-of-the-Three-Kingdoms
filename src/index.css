@@ -1,0 +1,181 @@
+@import "tailwindcss";
+
+:root {
+  --ink-bg-outer: #201c17;
+  --ink-bg-desk: #2a241d;
+  --paper-base: #f2e8d2;
+  --paper-warm: #e8dab9;
+  --paper-edge: #cfc09f;
+  --paper-card: #f7f0e0;
+  --ink-primary: #1e1a16;
+  --ink-secondary: #53483b;
+  --ink-muted: #766855;
+  --seal-red: #a82b20;
+  --seal-red-deep: #7f1e15;
+  --seal-red-soft: rgba(168, 43, 32, 0.12);
+  --jade-accent: #35594f;
+  --bronze-accent: #8f6b32;
+  --wei-ink: #344a63;
+  --shu-ink: #2f5a44;
+  --wu-ink: #8a3a26;
+  --font-display: "STKaiti", "Kaiti SC", "KaiTi", "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, "Times New Roman", serif;
+  --font-body: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--ink-bg-outer);
+    color: var(--ink-primary);
+    font-family: var(--font-body);
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.paper-surface {
+  background-color: var(--paper-base);
+  background-image:
+    radial-gradient(ellipse at 20% 10%, rgba(255, 250, 236, 0.72), transparent 55%),
+    radial-gradient(ellipse at 85% 90%, rgba(190, 170, 132, 0.35), transparent 60%),
+    linear-gradient(180deg, #f5ecd8 0%, #ede1c6 55%, #e5d6b4 100%);
+}
+
+.memorial-card {
+  background-color: var(--paper-card);
+  background-image:
+    linear-gradient(180deg, rgba(255, 252, 244, 0.9), rgba(242, 231, 206, 0.96)),
+    repeating-linear-gradient(
+      90deg,
+      rgba(130, 108, 72, 0.03) 0px,
+      rgba(130, 108, 72, 0.03) 1px,
+      transparent 1px,
+      transparent 44px
+    );
+  box-shadow:
+    0 18px 38px rgba(24, 18, 12, 0.28),
+    0 4px 10px rgba(24, 18, 12, 0.14),
+    inset 0 0 0 1px rgba(138, 114, 76, 0.38);
+}
+
+.bamboo-strip-top {
+  background-image: linear-gradient(180deg, #d7c39c 0%, #c6ae82 50%, #b59969 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 248, 228, 0.45), 0 2px 6px rgba(32, 24, 14, 0.22);
+}
+
+.seal-stamp {
+  border: 2.5px solid var(--seal-red);
+  color: var(--seal-red);
+  background-color: rgba(247, 240, 224, 0.88);
+  box-shadow: inset 0 0 0 1px rgba(168, 43, 32, 0.25);
+  font-family: var(--font-display);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes cardEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes sealPop {
+  0% {
+    opacity: 0;
+    transform: scale(1.65) rotate(-14deg);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(0.94) rotate(-6deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-6deg);
+  }
+}
+
+@keyframes toastFade {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  80% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes driftMist {
+  0% {
+    transform: translateX(-2%);
+  }
+  50% {
+    transform: translateX(2%);
+  }
+  100% {
+    transform: translateX(-2%);
+  }
+}
+
+@keyframes crisisPulse {
+  0%, 100% {
+    opacity: 0.22;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.animate-card-enter {
+  animation: cardEnter 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-seal-pop {
+  animation: sealPop 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-toast {
+  animation: toastFade 2200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-mist {
+  animation: driftMist 18s ease-in-out infinite;
+}
+
+.animate-crisis-vignette {
+  animation: crisisPulse 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-card-enter,
+  .animate-seal-pop,
+  .animate-toast,
+  .animate-mist,
+  .animate-crisis-vignette {
+    animation: none;
+  }
+}
