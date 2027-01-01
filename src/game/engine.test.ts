@@ -7,9 +7,12 @@ import {
   assignGarrisonToken,
   canUseThirdChoice,
   checkFailureEnding,
+  closeBattle,
+  computeGarrisonPool,
   createInitialGameState,
   DIPLOMACY_COOLDOWN_TURNS,
   endSeason,
+  getArmyGrainUpkeep,
   getDiplomacyCooldown,
   getEraMultiplier,
   getNextCard,
@@ -19,11 +22,14 @@ import {
   MAX_TURNS,
   playBattleRoundAction,
   resolveVictoryEnding,
+  retreatBattle,
+  setArmyType,
   STREAK_THRESHOLD,
   unassignGarrisonToken,
+  useBattleStratagem,
   useStratagem,
 } from './engine';
-import { getCounterOutcome, isTimingSweetSpot } from './battle';
+import { getCounterOutcome, isTimingSweetSpot, resolveBattleRound } from './battle';
 import { countOwnedNodes, DOMINATION_THRESHOLD, getAttackableNodes, getMapIncome } from './map';
 import { FINAL_CRISIS_IDS, HOOK_CARD_ID } from './cards';
 import { KINGDOM_DEFS } from './catalog';
@@ -58,10 +64,27 @@ test('edict resolves inside the same season and endSeason advances to next turn'
   assert.equal(next.state.edictResolvedThisTurn, false);
 });
 
-test('garrison tokens assign/unassign cleanly and prevent breaches on End Season', () => {
+test('starts as a true underdog: 2 vs 7 cities, threat exceeds tokens, stronger enemy generals', () => {
+  for (const k of ['wei', 'shu', 'wu'] as const) {
+    const state = createInitialGameState('playing', 'tactician', k, () => 0.1);
+    assert.equal(countOwnedNodes(state.mapNodes, k), 2);
+    const totalThreat = state.defenseLanes.reduce((s, l) => s + l.threat, 0);
+    assert.ok(totalThreat > state.garrisonTokens, `Threat ${totalThreat} should exceed tokens ${state.garrisonTokens}`);
+
+    const target = getAttackableNodes(state.mapNodes, k)[0];
+    const launched = launchBattleOnNode(state, target.id, () => 0.1);
+    assert.ok(
+      launched.state.battle!.enemyMaxHp > launched.state.battle!.playerMaxHp,
+      `Enemy HP ${launched.state.battle!.enemyMaxHp} should outweigh player HP ${launched.state.battle!.playerMaxHp}`
+    );
+  }
+});
+
+test('garrison tokens assign/unassign cleanly and prevent breaches once drilled up', () => {
   let state = createInitialGameState('playing', 'tactician', 'wei', () => 0.1);
+  // Drill once (+1 token) so we have enough tokens to hold the stronger Season 1 wave (4 threat!)
+  state = applyApAction(state, 'drill').state;
   const initialPool = state.garrisonTokens;
-  // Fill every threatened lane up to threat level
   for (const lane of state.defenseLanes) {
     for (let i = 0; i < lane.threat; i++) {
       state = assignGarrisonToken(state, lane.id);
@@ -70,11 +93,27 @@ test('garrison tokens assign/unassign cleanly and prevent breaches on End Season
   const laneWithDef = state.defenseLanes.find((l) => l.defenders > 0)!;
   const afterUnassign = unassignGarrisonToken(state, laneWithDef.id);
   assert.equal(afterUnassign.garrisonTokens, state.garrisonTokens + 1);
-  assert.ok(initialPool >= 3);
+  assert.ok(initialPool >= 4);
 
   const resolved = endSeason(state, () => 0.1);
   assert.equal(resolved.resolution.breachedLanes, 0);
   assert.ok(resolved.resolution.heldLanes >= 2);
+});
+
+test('heavy defense breach allows rival army to recapture an outer city', () => {
+  let state = createInitialGameState('playing', 'tactician', 'wei', () => 0.1);
+  const ownedBefore = countOwnedNodes(state.mapNodes, 'wei');
+  // Point enemy march explicitly at our non-capital outpost (xuchang)
+  state = {
+    ...state,
+    enemyMarchFrom: 'jizhou',
+    enemyMarchTo: 'xuchang',
+    // Leave gates undefended so breachedGap >= 4
+    defenseLanes: state.defenseLanes.map((l) => ({ ...l, defenders: 0 })),
+  };
+  const resolved = endSeason(state, () => 0.1);
+  assert.ok(countOwnedNodes(resolved.state.mapNodes, 'wei') < ownedBefore);
+  assert.ok(resolved.resolution.summary.zh.includes('失守'));
 });
 
 test('AP actions chain: scout reveals enemy lanes & battle intent, drill grants extra token', () => {
@@ -179,3 +218,275 @@ test('stratagems, era pressure, boundaries, and victory resolution remain solid'
   assert.equal(formatTurnDate(48, 'en'), '219 AD · Winter');
   assert.equal(ALL_ENDINGS.length, 10);
 });
+
+test('garrison tokens and seasonal grain upkeep scale directly with army size', () => {
+  // Tier scaling (1..5 base, +1 with barracks)
+  assert.deepEqual(
+    [15, 30, 50, 70, 88].map((a) => computeGarrisonPool(a, 0)),
+    [1, 2, 3, 4, 5]
+  );
+  assert.equal(computeGarrisonPool(88, 1), 6);
+  assert.deepEqual(
+    [15, 30, 50, 70, 88].map((a) => getArmyGrainUpkeep(a)),
+    [1, 2, 3, 4, 5]
+  );
+
+  // Starting kingdoms reflect army size: Wei(56)->3, Wu(50)->3, Shu(44)->2
+  const wei = createInitialGameState('playing', 'tactician', 'wei', () => 0.1);
+  const shu = createInitialGameState('playing', 'tactician', 'shu', () => 0.1);
+  assert.equal(wei.garrisonTokens, 3);
+  assert.equal(shu.garrisonTokens, 2);
+
+  // Shu drilling crosses 44->49 (+1 tier token AND +1 drill token = +2 total)
+  const shuDrilled = applyApAction(shu, 'drill');
+  assert.equal(shuDrilled.state.garrisonTokens, 4);
+
+  // Larger army drains more grain per season in endSeason
+  const lowArmyState = {
+    ...wei,
+    stats: { ...wei.stats, army: 20 },
+    defenseLanes: wei.defenseLanes.map((l) => ({ ...l, threat: 0, defenders: 0 })),
+  };
+  const highArmyState = {
+    ...wei,
+    stats: { ...wei.stats, army: 88 },
+    defenseLanes: wei.defenseLanes.map((l) => ({ ...l, threat: 0, defenders: 0 })),
+  };
+  const lowRes = endSeason(lowArmyState, () => 0.1);
+  const highRes = endSeason(highArmyState, () => 0.1);
+  assert.equal(lowRes.resolution.armyUpkeep, 1);
+  assert.equal(highRes.resolution.armyUpkeep, 5);
+  assert.equal((highRes.deltas.grain ?? 0) - (lowRes.deltas.grain ?? 0), -4);
+
+  // Mid-season army drop immediately withdraws excess garrison tokens (including deployed ones)
+  let deployed = assignGarrisonToken(wei, 'north');
+  deployed = assignGarrisonToken(deployed, 'north');
+  deployed = assignGarrisonToken(deployed, 'south');
+  assert.equal(deployed.garrisonTokens, 0);
+  // Diplomacy 'market' costs -7 army (56->49 same tier) — test crossing below 45 via market
+  const nearDrop = { ...deployed, stats: { ...deployed.stats, army: 48 } };
+  const afterDrop = applyDiplomacy(nearDrop, 'market');
+  assert.equal(afterDrop.state.stats.army, 41); // crossed 45 threshold!
+  assert.equal(afterDrop.state.totalGarrisonPool, 2);
+  const stillDeployed = afterDrop.state.defenseLanes.reduce((s, l) => s + l.defenders, 0);
+  assert.equal(stillDeployed + afterDrop.state.garrisonTokens, 2);
+});
+
+test('mutual battle casualties drain both armies heavily and drafting reduces people morale', () => {
+  // Drafting costs People morale (Wei stricter: -6, Shu/Wu base: -5, Elder: -4)
+  const wei = createInitialGameState('playing', 'tactician', 'wei', () => 0.1);
+  const weiDraft = applyApAction(wei, 'drill');
+  assert.equal(weiDraft.state.stats.people, wei.stats.people - 6);
+  assert.equal(weiDraft.state.stats.army, wei.stats.army + 10);
+  assert.equal(weiDraft.state.stats.grain, wei.stats.grain - 5);
+
+  const wuElder = createInitialGameState('playing', 'elder', 'wu', () => 0.1);
+  const wuDraft = applyApAction(wuElder, 'drill');
+  assert.equal(wuDraft.state.stats.people, wuElder.stats.people - 4);
+
+  // Winning a battle inflicts heavy player loss (12..20) and leaves captured city at garrison 1
+  const target = getAttackableNodes(wei.mapNodes, 'wei')[0];
+  let bState = launchBattleOnNode(wei, target.id, () => 0.1).state;
+  bState = {
+    ...bState,
+    battle: { ...bState.battle!, playerHp: 20, enemyHp: 12, enemyIntent: 'infantry' as const },
+  };
+  const winRes = playBattleRoundAction(bState, 'fire', true, () => 0.1);
+  assert.equal(winRes.capturedNode, true);
+  assert.ok((winRes.state.battle?.armyLost ?? 0) >= 12);
+  assert.equal(winRes.state.mapNodes.find((n) => n.id === target.id)?.garrison, 1);
+
+  // Losing after heavy damage hurts our army (-20) AND weakens the enemy city garrison
+  let lState = launchBattleOnNode(wei, target.id, () => 0.1).state;
+  const enemyBefore = lState.mapNodes.find((n) => n.id === target.id)!.garrison;
+  lState = {
+    ...lState,
+    battle: {
+      ...lState.battle!,
+      playerHp: 5,
+      enemyHp: Math.round(lState.battle!.enemyMaxHp * 0.35),
+      enemyIntent: 'cavalry' as const,
+    },
+  };
+  const loseRes = playBattleRoundAction(lState, 'fire', false, () => 0.1);
+  assert.equal(loseRes.state.battle?.result, 'lost');
+  assert.equal(loseRes.state.stats.army, wei.stats.army - 20);
+  const enemyAfter = loseRes.state.mapNodes.find((n) => n.id === target.id)!.garrison;
+  assert.ok(enemyAfter < enemyBefore, `Expected enemy garrison ${enemyAfter} < ${enemyBefore}`);
+
+  // Holding defense gates still causes troop casualties and weakens the marching enemy city
+  let defState = {
+    ...wei,
+    enemyMarchFrom: 'xuzhou' as const,
+    enemyMarchTo: 'xuchang' as const,
+    defenseLanes: wei.defenseLanes.map((l) => ({ ...l, defenders: l.threat })),
+  };
+  const marchBefore = defState.mapNodes.find((n) => n.id === 'xuzhou')!.garrison;
+  const defRes = endSeason(defState, () => 0.1);
+  assert.ok((defRes.deltas.army ?? 0) < 0);
+  const marchAfter = defRes.state.mapNodes.find((n) => n.id === 'xuzhou')!.garrison;
+  assert.equal(marchAfter, marchBefore - 1);
+});
+
+test('cavalry consumes 2x grain, active offense allows skills, passive defense locks skills & mitigates losses', () => {
+  const base = createInitialGameState('playing', 'tactician', 'wei', () => 0.1);
+  // 1. Cavalry grain upkeep is strictly 2x infantry at every tier
+  for (const army of [15, 30, 50, 70, 88]) {
+    assert.equal(getArmyGrainUpkeep(army, 'cavalry'), getArmyGrainUpkeep(army, 'infantry') * 2);
+  }
+  const cavState = setArmyType(base, 'cavalry');
+  const quietInf = { ...base, defenseLanes: base.defenseLanes.map((l) => ({ ...l, threat: 0, defenders: 0 })) };
+  const quietCav = { ...cavState, defenseLanes: cavState.defenseLanes.map((l) => ({ ...l, threat: 0, defenders: 0 })) };
+  const infEnd = endSeason(quietInf, () => 0.1);
+  const cavEnd = endSeason(quietCav, () => 0.1);
+  assert.equal(cavEnd.resolution.armyUpkeep, infEnd.resolution.armyUpkeep * 2);
+  assert.equal((cavEnd.deltas.grain ?? 0) - (infEnd.deltas.grain ?? 0), -infEnd.resolution.armyUpkeep);
+  assert.ok(cavEnd.resolution.summary.zh.includes('骑×2'));
+
+  // 2. Active offense: cavalry gets +10 max HP & +25% damage, and stratagem skills work
+  const target = getAttackableNodes(base.mapNodes, 'wei')[0];
+  const infBattle = launchBattleOnNode(base, target.id, () => 0.1, false).state;
+  const cavBattle = launchBattleOnNode(cavState, target.id, () => 0.1, false).state;
+  assert.equal(cavBattle.battle!.playerMaxHp, infBattle.battle!.playerMaxHp + 10);
+
+  const infRound = resolveBattleRound({ ...infBattle.battle!, enemyIntent: 'infantry' }, 'fire', false, () => 0.1);
+  const cavRound = resolveBattleRound({ ...cavBattle.battle!, enemyIntent: 'infantry' }, 'fire', false, () => 0.1);
+  assert.ok(cavRound.logs[0].enemyDmg > infRound.logs[0].enemyDmg);
+
+  const beforeEnemyHp = cavBattle.battle!.enemyHp;
+  const usedOffense = useBattleStratagem(cavBattle, 0);
+  assert.equal(usedOffense.usedId, 'empty_fort');
+  assert.equal(usedOffense.state.stratagems.length, 0);
+  assert.equal(usedOffense.state.battle!.enemyHp, beforeEnemyHp - 18);
+  assert.equal(usedOffense.state.battle!.skillsUsed, 1);
+
+  // 3. Passive defense: skills rejected, charge locked to fortify, incoming round dmg & final armyLost mitigated
+  const defBattle = launchBattleOnNode(base, target.id, () => 0.1, true).state;
+  const usedDefense = useBattleStratagem(defBattle, 0);
+  assert.equal(usedDefense.usedId, null);
+  assert.equal(usedDefense.state.stratagems.length, 1);
+
+  const defChargeRound = resolveBattleRound({ ...defBattle.battle!, enemyIntent: 'siege' }, 'charge', false, () => 0.1);
+  assert.equal(defChargeRound.logs[0].playerTactic, 'fortify'); // charge locked!
+
+  const offDraw = resolveBattleRound({ ...infBattle.battle!, enemyIntent: 'siege' }, 'fire', false, () => 0.1);
+  const defDraw = resolveBattleRound({ ...defBattle.battle!, enemyIntent: 'siege' }, 'fire', false, () => 0.1);
+  assert.ok(defDraw.logs[0].playerDmg < offDraw.logs[0].playerDmg);
+
+  const defLoseState = {
+    ...defBattle,
+    battle: { ...defBattle.battle!, playerHp: 5, enemyIntent: 'cavalry' as const },
+  };
+  const defLoseRes = playBattleRoundAction(defLoseState, 'fire', false, () => 0.1);
+  assert.equal(defLoseRes.state.battle?.result, 'lost');
+  assert.equal(defLoseRes.state.battle?.armyLost, 12); // 20 * 0.6 = 12 (wall mitigated!)
+
+  // 4. End-season wall mitigation: held wave loses 1/threat (instead of 2), breached gap loses 3/gap (instead of 5)
+  const totalThreat = base.defenseLanes.reduce((s, l) => s + l.threat, 0);
+  const heldState = {
+    ...base,
+    defenseLanes: base.defenseLanes.map((l) => ({ ...l, defenders: l.threat })),
+    mapNodes: base.mapNodes.map((n) => (n.type === 'pass' ? { ...n, owner: 'shu' as const } : n)),
+  };
+  const heldRes = endSeason(heldState, () => 0.1);
+  assert.equal(heldRes.deltas.army, -(totalThreat)); // 1 per threat, NOT 2!
+  assert.ok(heldRes.resolution.summary.zh.includes('墙减'));
+
+  const breachState = {
+    ...base,
+    defenseLanes: base.defenseLanes.map((l) => ({ ...l, defenders: 0 })),
+    mapNodes: base.mapNodes.map((n) => (n.type === 'pass' ? { ...n, owner: 'shu' as const } : n)),
+  };
+  const breachRes = endSeason(breachState, () => 0.1);
+  assert.equal(breachRes.deltas.army, -(totalThreat * 3)); // 3 per breached gap, NOT 5!
+});
+
+test('both attack (win/loss/retreat/gameover) and defense produce complete settlement reports', () => {
+  const wei = createInitialGameState('playing', 'tactician', 'wei', () => 0.1);
+  const target = getAttackableNodes(wei.mapNodes, 'wei')[0];
+
+  // Retreat produces a settlement state first before closeBattle clears it
+  const started = launchBattleOnNode(wei, target.id, () => 0.1).state;
+  const damaged = {
+    ...started,
+    battle: { ...started.battle!, enemyHp: Math.round(started.battle!.enemyMaxHp * 0.4) },
+  };
+  const retreated = retreatBattle(damaged);
+  assert.equal(retreated.battle?.result, 'retreated');
+  assert.ok((retreated.battle?.armyLost ?? 0) >= 6);
+  assert.ok((retreated.battle?.enemyGarrisonLost ?? 0) >= 1);
+  assert.equal(closeBattle(retreated).battle, null);
+
+  // Game-ending battle keeps battle settlement object so UI displays it before GameOverModal
+  const almostWin = {
+    ...started,
+    mapNodes: wei.mapNodes.map((n, i) => ({
+      ...n,
+      owner: (i < DOMINATION_THRESHOLD - 1 ? 'wei' : n.id === target.id ? 'shu' : 'wu') as 'wei' | 'shu' | 'wu',
+    })),
+    battle: { ...started.battle!, enemyHp: 8, enemyIntent: 'infantry' as const },
+  };
+  const nextTarget = getAttackableNodes(almostWin.mapNodes, 'wei')[0];
+  const domState = { ...almostWin, battle: { ...almostWin.battle!, targetNodeId: nextTarget.id } };
+  const unified = playBattleRoundAction(domState, 'fire', true, () => 0.1);
+  assert.equal(unified.ended, true);
+  assert.equal(unified.state.battle?.result, 'won');
+  assert.equal(unified.state.battle?.capturedNode, true);
+  assert.equal(unified.state.battle?.grainDelta, 6);
+  assert.equal(unified.state.battle?.fameDelta, 7);
+
+  // End-season defense resolution contains rich 3-lane & mutual casualty breakdown
+  const defRes = endSeason(wei, () => 0.1);
+  assert.equal(defRes.resolution.lanes?.length, 3);
+  assert.equal(defRes.resolution.armyType, 'infantry');
+  assert.ok((defRes.resolution.defenseArmyLoss ?? 0) > 0);
+  assert.ok((defRes.resolution.breachedGrainLoss ?? 0) > 0);
+  assert.ok((defRes.resolution.breachedPeopleLoss ?? 0) > 0);
+  assert.ok(defRes.resolution.totalDeltas !== undefined);
+});
+
+
+test('both attack (win/loss/retreat/gameover) and defense produce complete settlement reports', () => {
+  const wei = createInitialGameState('playing', 'tactician', 'wei', () => 0.1);
+  const target = getAttackableNodes(wei.mapNodes, 'wei')[0];
+
+  // Retreat produces a settlement state first before closeBattle clears it
+  const started = launchBattleOnNode(wei, target.id, () => 0.1).state;
+  const damaged = {
+    ...started,
+    battle: { ...started.battle!, enemyHp: Math.round(started.battle!.enemyMaxHp * 0.4) },
+  };
+  const retreated = retreatBattle(damaged);
+  assert.equal(retreated.battle?.result, 'retreated');
+  assert.ok((retreated.battle?.armyLost ?? 0) >= 6);
+  assert.ok((retreated.battle?.enemyGarrisonLost ?? 0) >= 1);
+  assert.equal(closeBattle(retreated).battle, null);
+
+  // Game-ending battle keeps battle settlement object so UI displays it before GameOverModal
+  const almostWin = {
+    ...started,
+    mapNodes: wei.mapNodes.map((n, i) => ({
+      ...n,
+      owner: (i < DOMINATION_THRESHOLD - 1 ? 'wei' : n.id === target.id ? 'shu' : 'wu') as 'wei' | 'shu' | 'wu',
+    })),
+    battle: { ...started.battle!, enemyHp: 8, enemyIntent: 'infantry' as const },
+  };
+  const nextTarget = getAttackableNodes(almostWin.mapNodes, 'wei')[0];
+  const domState = { ...almostWin, battle: { ...almostWin.battle!, targetNodeId: nextTarget.id } };
+  const unified = playBattleRoundAction(domState, 'fire', true, () => 0.1);
+  assert.equal(unified.ended, true);
+  assert.equal(unified.state.battle?.result, 'won');
+  assert.equal(unified.state.battle?.capturedNode, true);
+  assert.equal(unified.state.battle?.grainDelta, 6);
+  assert.equal(unified.state.battle?.fameDelta, 7);
+
+  // End-season defense resolution contains rich 3-lane & mutual casualty breakdown
+  const defRes = endSeason(wei, () => 0.1);
+  assert.equal(defRes.resolution.lanes?.length, 3);
+  assert.equal(defRes.resolution.armyType, 'infantry');
+  assert.ok((defRes.resolution.defenseArmyLoss ?? 0) > 0);
+  assert.ok((defRes.resolution.breachedGrainLoss ?? 0) > 0);
+  assert.ok((defRes.resolution.breachedPeopleLoss ?? 0) > 0);
+  assert.ok(defRes.resolution.totalDeltas !== undefined);
+});
+

@@ -1,17 +1,37 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { isTimingSweetSpot, TACTIC_LIST, TACTIC_META } from '../game/battle';
-import { KINGDOM_DEFS } from '../game/catalog';
+import { KINGDOM_DEFS, STRATAGEM_DEFS } from '../game/catalog';
 import { getUnitLabel } from '../game/map';
-import { BattleState, Locale, TacticId } from '../game/types';
+import { BattleState, Locale, StratagemId, TacticId } from '../game/types';
+
+const BATTLE_SKILL_EFFECT: Record<StratagemId, { zh: string; en: string }> = {
+  empty_fort: { zh: '敌-18 我+16', en: 'E-18 Y+16' },
+  borrow_arrows: { zh: '敌-28 我+10', en: 'E-28 Y+10' },
+  hidden_passage: { zh: '敌-34', en: 'E-34' },
+  chain_plot: { zh: '敌-22 破步', en: 'E-22 Inf' },
+};
 
 interface BattleModalProps {
   locale: Locale;
   battle: BattleState;
+  stratagems: StratagemId[];
+  isGameOver?: boolean;
   onPlayRound: (tactic: TacticId, perfectTiming: boolean) => void;
+  onUseBattleStratagem: (index: number) => void;
+  onRetreat: () => void;
   onClose: () => void;
 }
 
-export function BattleModal({ locale, battle, onPlayRound, onClose }: BattleModalProps) {
+export function BattleModal({
+  locale,
+  battle,
+  stratagems,
+  isGameOver = false,
+  onPlayRound,
+  onUseBattleStratagem,
+  onRetreat,
+  onClose,
+}: BattleModalProps) {
   const [armedTactic, setArmedTactic] = useState<TacticId | null>(null);
   const [ringProgress, setRingProgress] = useState(0);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -94,10 +114,28 @@ export function BattleModal({ locale, battle, onPlayRound, onClose }: BattleModa
         <div className="bamboo-strip-top h-2.5 w-full" />
 
         {/* Battle header */}
-        <div className="flex items-center justify-between border-b border-[#8f7b58]/30 px-4 py-3">
+        <div className="flex items-center justify-between border-b border-[#8f7b58]/30 px-4 py-2.5">
           <div>
-            <div className="text-[11px] font-medium tracking-wider text-[#8a3a26]">
-              {locale === 'zh' ? `夺城之战 · 第 ${battle.round} 合` : `SIEGE · ROUND ${battle.round}`}
+            <div className="flex items-center gap-1.5 text-[11px] font-medium tracking-wider text-[#8a3a26]">
+              <span>
+                {battle.isDefensiveSiege
+                  ? locale === 'zh'
+                    ? `守城反击 · 第 ${battle.round} 合`
+                    : `DEFENSE · ROUND ${battle.round}`
+                  : locale === 'zh'
+                    ? `夺城之战 · 第 ${battle.round} 合`
+                    : `SIEGE · ROUND ${battle.round}`}
+              </span>
+              {!battle.isDefensiveSiege && battle.armyType === 'cavalry' && (
+                <span className="rounded bg-[#8a3a26]/12 px-1 py-0.5 text-[9.5px] font-bold text-[#8a3a26]">
+                  {locale === 'zh' ? '骑+25%' : 'Cav+25%'}
+                </span>
+              )}
+              {battle.isDefensiveSiege && (
+                <span className="rounded bg-[#2f5a44]/12 px-1 py-0.5 text-[9.5px] font-bold text-[#2f5a44]">
+                  {locale === 'zh' ? '墙防减损' : 'Wall -dmg'}
+                </span>
+              )}
             </div>
             <h2 className="font-display text-xl font-bold text-[#1e1a16]">
               {battle.targetName[locale]}
@@ -105,16 +143,21 @@ export function BattleModal({ locale, battle, onPlayRound, onClose }: BattleModa
           </div>
           <button
             type="button"
-            onClick={onClose}
+            data-testid={battle.result === 'ongoing' ? 'battle-retreat-btn' : 'battle-close-btn'}
+            onClick={battle.result === 'ongoing' ? onRetreat : onClose}
             className="min-h-[34px] rounded border border-[#8f7b58]/40 bg-[#f7f0e0] px-3 text-xs font-semibold text-[#3b3228] hover:bg-[#eadcb9] cursor-pointer whitespace-nowrap"
           >
             {battle.result === 'ongoing'
               ? locale === 'zh'
                 ? '鸣金收兵'
                 : 'Retreat'
-              : locale === 'zh'
-                ? '返回沙盘'
-                : 'Close'}
+              : isGameOver
+                ? locale === 'zh'
+                  ? '查看结局'
+                  : 'Ending'
+                : locale === 'zh'
+                  ? '返回沙盘'
+                  : 'Close'}
           </button>
         </div>
 
@@ -182,7 +225,20 @@ export function BattleModal({ locale, battle, onPlayRound, onClose }: BattleModa
             ) : lastLog ? (
               <span>
                 {TACTIC_META[lastLog.playerTactic].name[locale]} →{' '}
-                {getUnitLabel(lastLog.enemyUnit, locale)} ({lastLog.outcome === 'counter' ? '克制' : lastLog.outcome === 'countered' ? '受制' : '均势'}) · -{lastLog.enemyDmg}
+                {getUnitLabel(lastLog.enemyUnit, locale)} (
+                {lastLog.outcome === 'counter'
+                  ? locale === 'zh'
+                    ? '克制'
+                    : 'Counter'
+                  : lastLog.outcome === 'countered'
+                    ? locale === 'zh'
+                      ? '受制'
+                      : 'Weak'
+                    : locale === 'zh'
+                      ? '均势'
+                      : 'Even'}
+                ) · <strong className="text-[#a82b20]">{locale === 'zh' ? `敌-${lastLog.enemyDmg}` : `E-${lastLog.enemyDmg}`}</strong>{' '}
+                / <strong className="text-[#344a63]">{locale === 'zh' ? `我-${lastLog.playerDmg}` : `Y-${lastLog.playerDmg}`}</strong>
               </span>
             ) : (
               <span>
@@ -195,38 +251,136 @@ export function BattleModal({ locale, battle, onPlayRound, onClose }: BattleModa
 
           {/* Result screen vs Active Tactics */}
           {battle.result !== 'ongoing' ? (
-            <div className="mt-3 flex flex-col items-center rounded-lg border border-[#8f7b58]/40 bg-[#f7f0e0] p-4 text-center">
-              <div
-                className={`font-display flex h-12 w-12 items-center justify-center rounded-md text-xl font-bold text-[#f7f0e0] ${
-                  battle.result === 'won' ? 'bg-[#2f5a44]' : 'bg-[#a82b20]'
-                }`}
-              >
-                {battle.result === 'won' ? (locale === 'zh' ? '克' : 'W') : locale === 'zh' ? '败' : 'L'}
+            <div
+              className="mt-2.5 flex flex-col gap-2.5 rounded-lg border border-[#8f7b58]/45 bg-[#f7f0e0] p-3 text-center"
+              data-testid="battle-settlement-panel"
+            >
+              <div className="flex items-center justify-center gap-2.5">
+                <div
+                  className={`font-display flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-xl font-bold text-[#f7f0e0] shadow-sm ${
+                    battle.result === 'won'
+                      ? 'bg-[#2f5a44]'
+                      : battle.result === 'retreated'
+                        ? 'bg-[#8f6b32]'
+                        : 'bg-[#a82b20]'
+                  }`}
+                >
+                  {battle.result === 'won'
+                    ? locale === 'zh'
+                      ? '克'
+                      : 'W'
+                    : battle.result === 'retreated'
+                      ? locale === 'zh'
+                        ? '退'
+                        : 'R'
+                      : locale === 'zh'
+                        ? '败'
+                        : 'L'}
+                </div>
+                <div className="text-left">
+                  <div className="text-[10.5px] font-medium text-[#766855]">
+                    {locale === 'zh'
+                      ? `战斗结算 · 共 ${battle.round} 合${battle.skillsUsed ? ` · 施计${battle.skillsUsed}次` : ''}`
+                      : `BATTLE REPORT · R${battle.round}${battle.skillsUsed ? ` · ${battle.skillsUsed} skill` : ''}`}
+                  </div>
+                  <div className="font-display text-lg font-bold leading-tight text-[#1e1a16]">
+                    {battle.result === 'won'
+                      ? battle.isDefensiveSiege
+                        ? locale === 'zh'
+                          ? `${battle.targetName.zh}守城大捷`
+                          : `${battle.targetName.en} Held!`
+                        : locale === 'zh'
+                          ? `攻克${battle.targetName.zh}！`
+                          : `${battle.targetName.en} Captured!`
+                      : battle.result === 'retreated'
+                        ? locale === 'zh'
+                          ? '鸣金收兵 · 撤回休整'
+                          : 'Orderly Retreat'
+                        : locale === 'zh'
+                          ? '攻坚受挫 · 退回守城'
+                          : 'Assault Repelled'}
+                  </div>
+                </div>
               </div>
-              <div className="font-display mt-2 text-xl font-bold text-[#1e1a16]">
-                {battle.result === 'won'
-                  ? locale === 'zh'
-                    ? `攻克${battle.targetName.zh}！`
-                    : `${battle.targetName.en} Captured!`
-                  : locale === 'zh'
-                    ? '攻坚受挫，退回守城'
-                    : 'Assault repelled'}
+
+              {/* Mutual casualties comparison */}
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-md border border-[#8f7b58]/30 bg-[#efe4cc]/70 px-2 py-1.5">
+                  <div className="text-[10px] text-[#766855]">
+                    {locale === 'zh' ? '我军兵力折损' : 'Your Army Loss'}
+                  </div>
+                  <div className="font-display text-lg font-bold text-[#a82b20] tabular-nums">
+                    -{battle.armyLost ?? (battle.result === 'lost' ? 20 : 12)}
+                  </div>
+                  <div className="text-[9.5px] text-[#5e5243]">
+                    {battle.isDefensiveSiege
+                      ? locale === 'zh'
+                        ? '城墙减免战损'
+                        : 'Wall mitigated'
+                      : locale === 'zh'
+                        ? `余士气 ${battle.playerHp}/${battle.playerMaxHp}`
+                        : `HP ${battle.playerHp}/${battle.playerMaxHp}`}
+                  </div>
+                </div>
+                <div className="rounded-md border border-[#8f7b58]/30 bg-[#efe4cc]/70 px-2 py-1.5">
+                  <div className="text-[10px] text-[#766855]">
+                    {locale === 'zh' ? '敌军守军折损' : 'Enemy Loss'}
+                  </div>
+                  <div className="font-display text-lg font-bold text-[#2f5a44] tabular-nums">
+                    {battle.capturedNode
+                      ? locale === 'zh'
+                        ? '溃灭'
+                        : 'Broken'
+                      : (battle.enemyGarrisonLost ?? 0) > 0
+                        ? `-${battle.enemyGarrisonLost}`
+                        : '0'}
+                  </div>
+                  <div className="text-[9.5px] text-[#5e5243]">
+                    {battle.capturedNode
+                      ? locale === 'zh'
+                        ? '城池易主（驻1队）'
+                        : 'Captured (1 gar.)'
+                      : locale === 'zh'
+                        ? `敌将余 ${battle.enemyHp}/${battle.enemyMaxHp}`
+                        : `Enemy ${battle.enemyHp}/${battle.enemyMaxHp}`}
+                  </div>
+                </div>
               </div>
-              <p className="mt-1 text-xs text-[#5e5243]">
-                {battle.result === 'won'
-                  ? locale === 'zh'
-                    ? '名望+7 · 缴获粮草+6 · 兵力损耗-4'
-                    : 'Fame +7 · Grain +6 · Army -4'
-                  : locale === 'zh'
-                    ? '兵力-9 · 名望-4'
-                    : 'Army -9 · Fame -4'}
-              </p>
+
+              {/* Rewards / penalties strip */}
+              <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] font-semibold tabular-nums">
+                {(battle.fameDelta ?? 0) !== 0 && (
+                  <span className={(battle.fameDelta ?? 0) > 0 ? 'text-[#2f5a44]' : 'text-[#a82b20]'}>
+                    {locale === 'zh'
+                      ? `名望 ${(battle.fameDelta ?? 0) > 0 ? `+${battle.fameDelta}` : battle.fameDelta}`
+                      : `Fame ${(battle.fameDelta ?? 0) > 0 ? `+${battle.fameDelta}` : battle.fameDelta}`}
+                  </span>
+                )}
+                {(battle.grainDelta ?? 0) > 0 && (
+                  <span className="text-[#2f5a44]">
+                    {locale === 'zh' ? `缴获粮草 +${battle.grainDelta}` : `Grain +${battle.grainDelta}`}
+                  </span>
+                )}
+                {battle.result === 'retreated' && (
+                  <span className="text-[#766855]">
+                    {locale === 'zh' ? '保留余部，未获城池' : 'Force preserved'}
+                  </span>
+                )}
+              </div>
+
               <button
                 type="button"
+                data-testid="battle-settlement-close"
                 onClick={onClose}
-                className="font-display mt-3 min-h-[42px] w-full rounded-lg border-2 border-[#7f1e15] bg-[#a82b20] px-4 py-2 text-base font-bold text-[#f7f0e0] cursor-pointer"
+                className="font-display min-h-[42px] w-full rounded-lg border-2 border-[#7f1e15] bg-[#a82b20] px-4 py-2 text-base font-bold text-[#f7f0e0] hover:bg-[#93241a] cursor-pointer"
               >
-                {locale === 'zh' ? '返还疆域沙盘' : 'Return to Map'}
+                {isGameOver
+                  ? locale === 'zh'
+                    ? '查看结局 →'
+                    : 'View Ending →'
+                  : locale === 'zh'
+                    ? '返还疆域沙盘'
+                    : 'Return to Map'}
               </button>
             </div>
           ) : armedTactic ? (
@@ -260,31 +414,86 @@ export function BattleModal({ locale, battle, onPlayRound, onClose }: BattleModa
               </span>
             </button>
           ) : (
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              {TACTIC_LIST.map((id) => {
-                const meta = TACTIC_META[id];
-                const isBest = (battle.scoutRevealed || battle.round > 1) && meta.beats === battle.enemyIntent;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    data-testid={`battle-tactic-${id}`}
-                    onClick={() => {
-                      setFeedback(null);
-                      setArmedTactic(id);
-                    }}
-                    className={`flex min-h-[54px] flex-col items-center justify-center rounded-lg border-2 px-2 py-1.5 transition-all cursor-pointer hover:bg-[#fffaf0] active:scale-[0.98] ${
-                      isBest ? 'border-[#2f5a44] bg-[#e6efe7]' : 'border-[#8f7b58]/45 bg-[#f7f0e0]'
-                    }`}
-                  >
-                    <span className="font-display text-base font-bold" style={{ color: meta.color }}>
-                      {meta.name[locale]}
-                      {isBest ? ' ★' : ''}
+            <div className="mt-2.5 flex flex-col gap-2">
+              {battle.isDefensiveSiege ? (
+                <div
+                  className="rounded border border-[#8f7b58]/35 bg-[#efe4cc]/80 px-2.5 py-1 text-center text-[10.5px] font-medium text-[#5e5243]"
+                  data-testid="battle-passive-lock"
+                >
+                  {locale === 'zh'
+                    ? '被动守城：禁施锦囊与奇袭 · 城墙减免战损'
+                    : 'Passive defense: skills & Charge locked · Wall mitigates loss'}
+                </div>
+              ) : (
+                stratagems.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5" data-testid="battle-skill-strip">
+                    <span className="text-[10.5px] font-bold text-[#2f5a44] shrink-0">
+                      {locale === 'zh' ? '主动技能：' : 'Skills:'}
                     </span>
-                    <span className="text-[10.5px] text-[#5e5243]">{meta.desc[locale]}</span>
-                  </button>
-                );
-              })}
+                    {stratagems.map((id, idx) => (
+                      <button
+                        key={`${id}-${idx}`}
+                        type="button"
+                        data-testid={`battle-skill-${idx}`}
+                        onClick={() => {
+                          setFeedback(
+                            locale === 'zh'
+                              ? `施展「${STRATAGEM_DEFS[id].shortName.zh}」！`
+                              : `Used ${STRATAGEM_DEFS[id].shortName.en}!`
+                          );
+                          onUseBattleStratagem(idx);
+                        }}
+                        className="inline-flex min-h-[28px] items-center gap-1 rounded border border-[#2f5a44]/60 bg-[#e5efe6] px-2 text-[11px] font-bold text-[#214237] transition-colors hover:bg-[#d6e7d8] active:scale-[0.98] cursor-pointer whitespace-nowrap"
+                      >
+                        <span>{STRATAGEM_DEFS[id].shortName[locale]}</span>
+                        <span className="text-[9.5px] font-medium opacity-80">
+                          {BATTLE_SKILL_EFFECT[id][locale]}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )
+              )}
+
+              <div className="grid grid-cols-2 gap-2">
+                {TACTIC_LIST.map((id) => {
+                  const meta = TACTIC_META[id];
+                  const locked = Boolean(battle.isDefensiveSiege && id === 'charge');
+                  const isBest =
+                    !locked && (battle.scoutRevealed || battle.round > 1) && meta.beats === battle.enemyIntent;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      disabled={locked}
+                      data-testid={`battle-tactic-${id}`}
+                      onClick={() => {
+                        if (locked) return;
+                        setFeedback(null);
+                        setArmedTactic(id);
+                      }}
+                      className={`flex min-h-[50px] flex-col items-center justify-center rounded-lg border-2 px-2 py-1.5 transition-all ${
+                        locked
+                          ? 'border-[#8f7b58]/25 bg-[#e2d6bc]/60 text-[#8a7a65] cursor-not-allowed'
+                          : isBest
+                            ? 'border-[#2f5a44] bg-[#e6efe7] hover:bg-[#dce9de] cursor-pointer active:scale-[0.98]'
+                            : 'border-[#8f7b58]/45 bg-[#f7f0e0] hover:bg-[#fffaf0] cursor-pointer active:scale-[0.98]'
+                      }`}
+                    >
+                      <span
+                        className="font-display text-base font-bold"
+                        style={{ color: locked ? '#8a7a65' : meta.color }}
+                      >
+                        {meta.name[locale]}
+                        {isBest ? ' ★' : ''}
+                      </span>
+                      <span className="text-[10.5px] text-[#5e5243]">
+                        {locked ? (locale === 'zh' ? '被动禁用' : 'Locked') : meta.desc[locale]}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>

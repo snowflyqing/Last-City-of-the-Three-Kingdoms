@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
 import { KINGDOM_DEFS } from '../game/catalog';
+import { getArmyGrainUpkeep, getArmyNextThreshold } from '../game/engine';
 import { getUnitLabel } from '../game/map';
-import { DefenseLane, DefenseLaneId, FactionKey, Locale } from '../game/types';
+import { ArmyType, DefenseLane, DefenseLaneId, FactionKey, Locale } from '../game/types';
 
 interface DefenseBoardProps {
   locale: Locale;
   kingdom: FactionKey;
+  army: number;
+  armyType?: ArmyType;
   lanes: DefenseLane[];
   garrisonTokens: number;
   totalPool: number;
@@ -17,6 +20,8 @@ interface DefenseBoardProps {
 export function DefenseBoard({
   locale,
   kingdom,
+  army,
+  armyType = 'infantry',
   lanes,
   garrisonTokens,
   totalPool,
@@ -27,11 +32,13 @@ export function DefenseBoard({
   const [draggingToken, setDraggingToken] = useState(false);
   const [hoverLane, setHoverLane] = useState<DefenseLaneId | null>(null);
   const kingdomColor = KINGDOM_DEFS[kingdom].color;
+  const upkeep = getArmyGrainUpkeep(army, armyType);
+  const nextTier = getArmyNextThreshold(army);
 
   return (
-    <div className="relative flex h-full w-full flex-col justify-between px-3 pt-1.5 pb-1.5">
+    <div className="relative flex h-full min-h-0 w-full flex-col justify-between overflow-hidden px-3 pt-1 pb-1">
       {/* Header status */}
-      <div className="flex items-center justify-between text-[11px]">
+      <div className="flex shrink-0 items-center justify-between text-[11px]">
         <div className="flex items-center gap-2">
           <span className="font-display font-bold text-[#1e1a16]">
             {locale === 'zh' ? '孤城三门布防' : 'City Gate Defense'}
@@ -42,13 +49,13 @@ export function DefenseBoard({
             </span>
           )}
         </div>
-        <span className="text-[10.5px] text-[#766855]">
-          {locale === 'zh' ? '拖入或点击城门布防' : 'Drag or tap gate to deploy'}
+        <span className="text-[10.5px] font-medium text-[#2f5a44] whitespace-nowrap">
+          {locale === 'zh' ? '墙防减损 · 拖入布防' : 'Wall -dmg · Deploy'}
         </span>
       </div>
 
       {/* 3 Approach Lanes Sandbox */}
-      <div className="my-1.5 grid flex-1 grid-cols-3 gap-2">
+      <div className="my-1 grid min-h-0 flex-1 grid-cols-3 gap-2">
         {lanes.map((lane) => {
           const isCalm = lane.threat <= 0;
           const isHeld = !isCalm && lane.defenders >= lane.threat;
@@ -167,15 +174,22 @@ export function DefenseBoard({
       </div>
 
       {/* Draggable Garrison Token Tray (兵符池) */}
-      <div className="flex items-center justify-between rounded-md border border-[#8f7b58]/35 bg-[#efe4cc]/85 px-2.5 py-1.5">
-        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#3b3228]">
-          <span>{locale === 'zh' ? '待派兵符' : 'Tokens'}</span>
-          <span className="tabular-nums text-[#766855]">
-            {garrisonTokens}/{totalPool}
+      <div className="flex items-center justify-between gap-2 rounded-md border border-[#8f7b58]/35 bg-[#efe4cc]/85 px-2.5 py-1.5">
+        <div className="flex min-w-0 flex-col leading-tight">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#3b3228]">
+            <span>{locale === 'zh' ? '待派兵符' : 'Tokens'}</span>
+            <span className="tabular-nums text-[#766855]">
+              {garrisonTokens}/{totalPool}
+            </span>
+          </div>
+          <span className="mt-0.5 truncate text-[10px] text-[#766855] tabular-nums">
+            {locale === 'zh'
+              ? `兵${army} · 耗粮-${upkeep}/季${armyType === 'cavalry' ? '(骑×2)' : ''}${nextTier ? ` · 满${nextTier}增符` : ' · 已满档'}`
+              : `Army ${army} · -${upkeep}G/t${armyType === 'cavalry' ? '(Cav×2)' : ''}${nextTier ? ` · +tok at ${nextTier}` : ' · max'}`}
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           {Array.from({ length: garrisonTokens }).map((_, idx) => (
             <div
               key={idx}
@@ -196,7 +210,7 @@ export function DefenseBoard({
             </div>
           ))}
           {garrisonTokens === 0 && (
-            <span className="text-[10.5px] font-medium text-[#2f5a44]">
+            <span className="text-[10.5px] font-medium text-[#2f5a44] whitespace-nowrap">
               {locale === 'zh' ? '已全部部署' : 'All deployed'}
             </span>
           )}

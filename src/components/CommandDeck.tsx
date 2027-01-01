@@ -1,6 +1,6 @@
 import React from 'react';
 import { STRATAGEM_DEFS } from '../game/catalog';
-import { ApActionId, Locale, StratagemId } from '../game/types';
+import { ApActionId, ArmyType, Locale, StratagemId } from '../game/types';
 import { StratagemIcon } from './HudIcons';
 
 interface CommandDeckProps {
@@ -9,9 +9,11 @@ interface CommandDeckProps {
   maxAp: number;
   edictResolved: boolean;
   scouted: boolean;
+  armyType: ArmyType;
   stratagems: StratagemId[];
   canAttackAny: boolean;
   onApAction: (action: ApActionId) => void;
+  onToggleArmyType: (next: ArmyType) => void;
   onOpenEdict: () => void;
   onFocusAttack: () => void;
   onUseStratagem: (index: number) => void;
@@ -92,9 +94,11 @@ export function CommandDeck({
   maxAp,
   edictResolved,
   scouted,
+  armyType,
   stratagems,
   canAttackAny,
   onApAction,
+  onToggleArmyType,
   onOpenEdict,
   onFocusAttack,
   onUseStratagem,
@@ -122,8 +126,8 @@ export function CommandDeck({
     },
     {
       id: 'drill',
-      label: locale === 'zh' ? '整军' : 'Drill',
-      sub: locale === 'zh' ? '+兵符' : '+Tok',
+      label: locale === 'zh' ? '征兵' : 'Draft',
+      sub: locale === 'zh' ? '-民+兵' : '-P+A',
       disabled: ap <= 0,
       tone: 'default',
       onClick: () => onApAction('drill'),
@@ -160,11 +164,11 @@ export function CommandDeck({
 
   return (
     <section
-      className="shrink-0 border-t border-[#8f7b58]/35 bg-[#ece0c4]/92 px-3 pt-2 pb-2"
+      className="shrink-0 border-t border-[#8f7b58]/35 bg-[#ece0c4]/94 px-3 pt-1.5 pb-1.5 [@media(min-height:740px)]:pt-2 [@media(min-height:740px)]:pb-2"
       aria-label={locale === 'zh' ? '执政令台' : 'Command Dock'}
     >
       {/* Row 1: Bamboo Tallies (AP) + Held Stratagems */}
-      <div className="mb-2 flex items-center justify-between gap-2">
+      <div className="mb-1.5 flex items-center justify-between gap-2 [@media(min-height:740px)]:mb-2">
         <div className="flex items-center gap-1.5" data-testid="ap-tallies">
           <span className="font-display text-xs font-bold tracking-wide text-[#3b3228]">
             {locale === 'zh' ? '令箭' : 'Tallies'}
@@ -186,14 +190,53 @@ export function CommandDeck({
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div
+          className="flex shrink-0 items-center rounded border border-[#8f7b58]/40 bg-[#e2d4b7] p-0.5 text-[10.5px] font-bold"
+          role="group"
+          aria-label={locale === 'zh' ? '兵种编成' : 'Army Type'}
+          data-testid="army-type-toggle"
+          title={
+            locale === 'zh'
+              ? '骑兵：耗粮×2，主动攻城伤+25%且士气+10'
+              : 'Cavalry: 2x grain upkeep, +25% offense dmg & +10 morale'
+          }
+        >
+          <button
+            type="button"
+            data-testid="army-type-infantry"
+            onClick={() => onToggleArmyType('infantry')}
+            aria-pressed={armyType === 'infantry'}
+            className={`h-5 rounded-[3px] px-1.5 leading-none transition-colors cursor-pointer whitespace-nowrap ${
+              armyType === 'infantry'
+                ? 'bg-[#f7f0e0] text-[#1e1a16] shadow-xs'
+                : 'text-[#6a5b48] hover:text-[#1e1a16]'
+            }`}
+          >
+            {locale === 'zh' ? '步' : 'Inf'}
+          </button>
+          <button
+            type="button"
+            data-testid="army-type-cavalry"
+            onClick={() => onToggleArmyType('cavalry')}
+            aria-pressed={armyType === 'cavalry'}
+            className={`h-5 rounded-[3px] px-1.5 leading-none transition-colors cursor-pointer whitespace-nowrap ${
+              armyType === 'cavalry'
+                ? 'bg-[#8a3a26] text-[#f7f0e0] shadow-xs'
+                : 'text-[#6a5b48] hover:text-[#1e1a16]'
+            }`}
+          >
+            {locale === 'zh' ? '骑×2' : 'Cav×2'}
+          </button>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
           {stratagems.slice(0, 2).map((id, idx) => (
             <button
               key={`${id}-${idx}`}
               type="button"
               onClick={() => onUseStratagem(idx)}
               title={STRATAGEM_DEFS[id].effect[locale]}
-              className="inline-flex h-6 items-center gap-1 rounded border border-[#2f5a44]/50 bg-[#e5efe6] px-2 text-[10.5px] font-semibold text-[#214237] transition-colors hover:bg-[#d6e7d8] cursor-pointer whitespace-nowrap"
+              className="inline-flex h-6 items-center gap-1 rounded border border-[#2f5a44]/50 bg-[#e5efe6] px-1.5 text-[10.5px] font-semibold text-[#214237] transition-colors hover:bg-[#d6e7d8] cursor-pointer whitespace-nowrap"
             >
               <StratagemIcon className="h-3 w-3 text-[#2f5a44]" />
               <span>{STRATAGEM_DEFS[id].shortName[locale]}</span>
@@ -220,7 +263,7 @@ export function CommandDeck({
               disabled={act.disabled}
               data-testid={act.testId}
               onClick={act.onClick}
-              className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1.5 transition-all whitespace-nowrap ${baseCls}`}
+              className={`flex min-h-[44px] [@media(min-height:740px)]:min-h-[54px] flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1 [@media(min-height:740px)]:py-1.5 transition-all whitespace-nowrap ${baseCls}`}
             >
               <CommandIcon
                 id={act.id}
@@ -244,13 +287,13 @@ export function CommandDeck({
       </div>
 
       {/* Row 3: Unified Turn Footer — Free Edict (left) + End Season (right) */}
-      <div className="mt-2 flex items-center gap-2">
+      <div className="mt-1.5 flex items-center gap-2 [@media(min-height:740px)]:mt-2">
         <button
           type="button"
           disabled={edictResolved}
           data-testid="ap-edict"
           onClick={onOpenEdict}
-          className={`font-display relative flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-lg border px-2.5 text-sm font-bold transition-all whitespace-nowrap ${
+          className={`font-display relative flex min-h-[38px] [@media(min-height:740px)]:min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-lg border px-2.5 text-[13.5px] font-bold transition-all whitespace-nowrap ${
             edictResolved
               ? 'border-[#8f7b58]/25 bg-[#e3d7be]/70 text-[#867661] cursor-not-allowed'
               : 'border-[#a82b20]/70 bg-[#fbf2ea] text-[#8f2118] hover:bg-[#f7e5d6] active:scale-[0.98] cursor-pointer'
@@ -278,7 +321,7 @@ export function CommandDeck({
           type="button"
           data-testid="end-season-btn"
           onClick={onEndSeason}
-          className={`font-display flex min-h-[42px] flex-[1.35] items-center justify-center gap-1.5 rounded-lg border-2 px-3 text-[15px] font-bold tracking-wider transition-all whitespace-nowrap cursor-pointer active:scale-[0.98] ${
+          className={`font-display flex min-h-[38px] [@media(min-height:740px)]:min-h-[42px] flex-[1.35] items-center justify-center gap-1.5 rounded-lg border-2 px-3 text-[14.5px] font-bold tracking-wider transition-all whitespace-nowrap cursor-pointer active:scale-[0.98] ${
             readyToEnd
               ? 'border-[#7f1e15] bg-[#a82b20] text-[#f7f0e0] shadow-[0_3px_10px_rgba(127,30,21,0.28)] hover:bg-[#93241a]'
               : 'border-[#7e6a4a]/65 bg-[#f7f0e0] text-[#2b231b] hover:bg-[#efe2c4]'

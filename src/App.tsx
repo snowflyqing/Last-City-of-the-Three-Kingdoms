@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BattleModal } from './components/BattleModal';
 import { CommandDeck } from './components/CommandDeck';
 import { DefenseBoard } from './components/DefenseBoard';
+import { DefenseResolutionModal } from './components/DefenseResolutionModal';
 import { CityHorizonStrip, MountainBackdrop } from './components/InkArt';
 import { MemorialCard } from './components/MemorialCard';
 import { GalleryModal, GameOverModal, PauseModal } from './components/Modals';
@@ -22,9 +23,12 @@ import {
   launchBattleOnNode,
   MAX_TURNS,
   playBattleRoundAction,
+  retreatBattle,
   selectMapNode,
+  setArmyType,
   setBoardView,
   unassignGarrisonToken,
+  useBattleStratagem,
   useStratagem,
 } from './game/engine';
 import { getSeasonKey, UI_TEXT } from './game/i18n';
@@ -34,6 +38,7 @@ import { loadSave, recordRunResult, savePreferences } from './game/storage';
 import {
   AdvisorId,
   ApActionId,
+  ArmyType,
   DefenseLaneId,
   EndingId,
   FactionKey,
@@ -41,6 +46,7 @@ import {
   Locale,
   MapNodeId,
   SaveData,
+  SeasonResolution,
   StatKey,
   TacticId,
 } from './game/types';
@@ -84,6 +90,7 @@ export default function App() {
   });
   const [previewSide, setPreviewSide] = useState<'left' | 'right' | 'third' | null>(null);
   const [galleryOpen, setGalleryOpen] = useState(false);
+  const [defenseReport, setDefenseReport] = useState<SeasonResolution | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [slamStamp, setSlamStamp] = useState<{ key: number; text: string } | null>(null);
   const [shakeKey, setShakeKey] = useState(0);
@@ -179,6 +186,7 @@ export default function App() {
       document.activeElement.blur();
     }
     setGalleryOpen(false);
+    setDefenseReport(null);
     setPreviewSide(null);
     setSlamStamp(null);
     setFloatingDelta(null);
@@ -308,6 +316,48 @@ export default function App() {
     [finalizeGameOver, locale, showToast]
   );
 
+  const handleToggleArmyType = useCallback(
+    (nextType: ArmyType) => {
+      setGame((prev) => {
+        if (prev.armyType === nextType) return prev;
+        sound.playCardFlip();
+        showToast(
+          nextType === 'cavalry'
+            ? locale === 'zh'
+              ? '编组骑兵：耗粮×2 · 攻城伤+25% 士气+10'
+              : 'Cavalry: 2x grain · +25% siege dmg & +10 morale'
+            : locale === 'zh'
+              ? '编组步卒：常规粮耗'
+              : 'Infantry: normal grain upkeep'
+        );
+        return setArmyType(prev, nextType);
+      });
+    },
+    [locale, showToast]
+  );
+
+  const handleUseBattleStratagem = useCallback(
+    (idx: number) => {
+      setGame((prev) => {
+        const res = useBattleStratagem(prev, idx);
+        if (!res.usedId) return prev;
+        sound.playChime(res.capturedNode);
+        if (res.ended && res.endingId && res.state.snapshot) {
+          const isVic = res.endingId.startsWith('victory');
+          if (isVic) sound.playChime(true);
+          else sound.playDrum();
+          const meta = finalizeGameOver(res.state.snapshot.turnsSurvived, res.endingId);
+          return { ...res.state, snapshot: { ...res.state.snapshot, ...meta } };
+        }
+        if (res.capturedNode) {
+          showToast(locale === 'zh' ? '奇谋破城！疆域扩张' : 'City captured by stratagem!');
+        }
+        return res.state;
+      });
+    },
+    [finalizeGameOver, locale, showToast]
+  );
+
   const handleUseStratagem = useCallback(
     (idx: number) => {
       setGame((prev) => {
@@ -325,7 +375,7 @@ export default function App() {
 
   const handleEndSeason = useCallback(() => {
     setGame((prev) => {
-      if (prev.screen !== 'playing' || prev.battle || prev.edictOpen) return prev;
+      if (prev.screen !== 'playing' || prev.battle || prev.edictOpen || defenseReport) return prev;
       const res = endSeason(prev);
       if (res.resolution.breachedLanes > 0) {
         sound.playDrum();
@@ -337,7 +387,7 @@ export default function App() {
         res.deltas,
         res.ended || res.resolution.breachedLanes > 0
       );
-      showToast(res.resolution.summary[locale]);
+      setDefenseReport(res.resolution);
 
       if (res.ended && res.endingId && res.state.snapshot) {
         if (res.endingId.startsWith('victory')) sound.playChime(true);
@@ -347,7 +397,7 @@ export default function App() {
       }
       return res.state;
     });
-  }, [finalizeGameOver, locale, showToast, triggerJuice]);
+  }, [defenseReport, finalizeGameOver, locale, triggerJuice]);
 
   const handlePauseToggle = useCallback(() => {
     setGame((prev) => {
@@ -363,8 +413,17 @@ export default function App() {
         if (e.key === 'Escape') setGalleryOpen(false);
         return;
       }
+      if (defenseReport) {
+        if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          setDefenseReport(null);
+        }
+        return;
+      }
       if (game.battle) {
-        if (e.key === 'Escape') setGame((p) => closeBattle(p));
+        if (e.key === 'Escape') {
+          setGame((p) => (p.battle?.result === 'ongoing' ? retreatBattle(p) : closeBattle(p)));
+        }
         return;
       }
       if (game.edictOpen && game.screen === 'playing') {
@@ -418,6 +477,7 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    defenseReport,
     galleryOpen,
     game.advisorId,
     game.battle,
@@ -435,6 +495,9 @@ export default function App() {
   const hasThird = canUseThirdChoice(game.currentCard, game.advisorId);
   const canAttackAny = getAttackableNodes(game.mapNodes, game.kingdom).length > 0;
   const breachedLaneCount = game.defenseLanes.filter((l) => l.threat > l.defenders).length;
+  const barracksCount = game.mapNodes.filter(
+    (n) => n.owner === game.kingdom && n.type === 'barracks'
+  ).length;
   const anyCritical =
     game.stats.grain <= 18 ||
     game.stats.grain >= 82 ||
@@ -491,13 +554,15 @@ export default function App() {
             onOpenGallery={() => setGalleryOpen(true)}
           />
         ) : (
-          <div className="relative flex h-full flex-col justify-between overflow-hidden">
+          <div className="relative flex h-full min-h-0 flex-col justify-between overflow-hidden">
             <TopHud
               locale={locale}
               kingdom={game.kingdom}
               turn={game.turn}
               maxTurns={game.maxTurns}
               stats={game.stats}
+              armyType={game.armyType}
+              barracksCount={barracksCount}
               factions={game.factions}
               upcomingCards={game.upcomingCards}
               previewSide={previewSide}
@@ -512,13 +577,13 @@ export default function App() {
             />
 
             {/* Board View Switcher: 九州疆域 (Map) / 孤城布防 (Defense) */}
-            <div className="mx-3 mt-1.5 flex items-center justify-between gap-2">
+            <div className="mx-3 mt-1 shrink-0 flex items-center justify-between gap-2">
               <div className="grid flex-1 grid-cols-2 gap-1 rounded-md border border-[#8f7b58]/35 bg-[#e6d7b7]/70 p-0.5">
                 <button
                   type="button"
                   data-testid="tab-map"
                   onClick={() => setGame((p) => setBoardView(p, 'map'))}
-                  className={`font-display min-h-[30px] rounded px-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`font-display min-h-[28px] rounded px-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                     game.boardView === 'map'
                       ? 'bg-[#f7f0e0] text-[#1e1a16] shadow-sm'
                       : 'text-[#6a5b48] hover:text-[#1e1a16]'
@@ -530,7 +595,7 @@ export default function App() {
                   type="button"
                   data-testid="tab-defense"
                   onClick={() => setGame((p) => setBoardView(p, 'defense'))}
-                  className={`font-display min-h-[30px] rounded px-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`font-display min-h-[28px] rounded px-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                     game.boardView === 'defense'
                       ? 'bg-[#f7f0e0] text-[#1e1a16] shadow-sm'
                       : 'text-[#6a5b48] hover:text-[#1e1a16]'
@@ -544,11 +609,13 @@ export default function App() {
             </div>
 
             {/* Interactive Dual Board Area (Map or 3-Lane Defense Sandbox) */}
-            <div className="relative flex-1 min-h-[210px] overflow-hidden">
+            <div className="relative flex-1 min-h-0 overflow-hidden">
               {game.boardView === 'map' ? (
                 <TerritoryMap
                   locale={locale}
                   kingdom={game.kingdom}
+                  army={game.stats.army}
+                  armyType={game.armyType}
                   nodes={game.mapNodes}
                   selectedNodeId={game.selectedNodeId}
                   enemyMarchFrom={game.enemyMarchFrom}
@@ -561,6 +628,8 @@ export default function App() {
                 <DefenseBoard
                   locale={locale}
                   kingdom={game.kingdom}
+                  army={game.stats.army}
+                  armyType={game.armyType}
                   lanes={game.defenseLanes}
                   garrisonTokens={game.garrisonTokens}
                   totalPool={game.totalGarrisonPool}
@@ -585,9 +654,11 @@ export default function App() {
               maxAp={game.maxAp}
               edictResolved={game.edictResolvedThisTurn}
               scouted={game.scouted}
+              armyType={game.armyType}
               stratagems={game.stratagems}
               canAttackAny={canAttackAny}
               onApAction={handleApAction}
+              onToggleArmyType={handleToggleArmyType}
               onOpenEdict={() => setGame((p) => ({ ...p, edictOpen: true }))}
               onFocusAttack={handleFocusAttack}
               onUseStratagem={handleUseStratagem}
@@ -595,13 +666,15 @@ export default function App() {
             />
 
             <div className="shrink-0">
-              <CityHorizonStrip
-                isCrisis={isFinalCrisis}
-                season={season}
-                stats={game.stats}
-                bannerColor={KINGDOM_DEFS[game.kingdom].color}
-              />
-              <div className="bamboo-strip-top h-2 w-full" />
+              <div className="hidden [@media(min-height:740px)]:block">
+                <CityHorizonStrip
+                  isCrisis={isFinalCrisis}
+                  season={season}
+                  stats={game.stats}
+                  bannerColor={KINGDOM_DEFS[game.kingdom].color}
+                />
+              </div>
+              <div className="bamboo-strip-top h-1.5 w-full [@media(min-height:740px)]:h-2" />
             </div>
           </div>
         )}
@@ -674,13 +747,38 @@ export default function App() {
           </div>
         )}
 
-        {/* Battle Clash Duel Modal */}
-        {game.screen === 'playing' && game.battle && (
+        {/* Battle Clash Duel & Settlement Modal (also shown before GameOver if battle ended the run) */}
+        {game.battle && (game.screen === 'playing' || game.screen === 'gameover') && (
           <BattleModal
             locale={locale}
             battle={game.battle}
+            stratagems={game.stratagems}
+            isGameOver={game.screen === 'gameover'}
             onPlayRound={handlePlayBattleRound}
+            onUseBattleStratagem={handleUseBattleStratagem}
+            onRetreat={() =>
+              setGame((p) => {
+                const next = retreatBattle(p);
+                if (next.screen === 'gameover' && next.snapshot) {
+                  sound.playDrum();
+                  const meta = finalizeGameOver(next.snapshot.turnsSurvived, next.snapshot.endingId);
+                  return { ...next, snapshot: { ...next.snapshot, ...meta } };
+                }
+                sound.playCardFlip();
+                return next;
+              })
+            }
             onClose={() => setGame((p) => closeBattle(p))}
+          />
+        )}
+
+        {/* Defense & Season Settlement Modal */}
+        {defenseReport && !game.battle && (game.screen === 'playing' || game.screen === 'gameover') && (
+          <DefenseResolutionModal
+            locale={locale}
+            resolution={defenseReport}
+            isGameOver={game.screen === 'gameover'}
+            onContinue={() => setDefenseReport(null)}
           />
         )}
 
@@ -691,12 +789,13 @@ export default function App() {
             onRestart={startFreshRun}
             onTitle={() => {
               setPreviewSide(null);
+              setDefenseReport(null);
               setGame(createInitialGameState('title', selectedAdvisor, selectedKingdom));
             }}
           />
         )}
 
-        {game.screen === 'gameover' && game.snapshot && !galleryOpen && (
+        {game.screen === 'gameover' && game.snapshot && !galleryOpen && !game.battle && !defenseReport && (
           <GameOverModal
             locale={locale}
             snapshot={game.snapshot}

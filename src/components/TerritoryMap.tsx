@@ -1,11 +1,14 @@
 import React from 'react';
 import { KINGDOM_DEFS } from '../game/catalog';
+import { getArmyGrainUpkeep } from '../game/engine';
 import { countOwnedNodes, DOMINATION_THRESHOLD, getMapIncome, isAttackable } from '../game/map';
-import { FactionKey, Locale, MapNode, MapNodeId } from '../game/types';
+import { ArmyType, FactionKey, Locale, MapNode, MapNodeId } from '../game/types';
 
 interface TerritoryMapProps {
   locale: Locale;
   kingdom: FactionKey;
+  army: number;
+  armyType?: ArmyType;
   nodes: MapNode[];
   selectedNodeId: MapNodeId;
   enemyMarchFrom: MapNodeId | null;
@@ -26,6 +29,8 @@ const NODE_TYPE_MARK: Record<MapNode['type'], { zh: string; en: string }> = {
 export function TerritoryMap({
   locale,
   kingdom,
+  army,
+  armyType = 'infantry',
   nodes,
   selectedNodeId,
   enemyMarchFrom,
@@ -36,6 +41,8 @@ export function TerritoryMap({
 }: TerritoryMapProps) {
   const owned = countOwnedNodes(nodes, kingdom);
   const income = getMapIncome(nodes, kingdom);
+  const upkeep = getArmyGrainUpkeep(army, armyType);
+  const netGrain = income.grain - upkeep;
   const selected = nodes.find((n) => n.id === selectedNodeId) ?? nodes[0];
   const selectedAttackable = isAttackable(nodes, kingdom, selected.id);
 
@@ -56,17 +63,38 @@ export function TerritoryMap({
   const toNode = enemyMarchTo ? nodes.find((n) => n.id === enemyMarchTo) : null;
 
   return (
-    <div className="relative flex h-full w-full flex-col justify-between">
+    <div className="relative flex h-full min-h-0 w-full flex-col justify-between overflow-hidden">
       {/* Compact territory status strip */}
-      <div className="flex items-center justify-between px-3 pt-1.5 pb-1 text-[11px] text-[#4c4032]">
+      <div className="flex shrink-0 items-center justify-between px-3 pt-1 pb-0.5 text-[11px] text-[#4c4032]">
         <div className="flex items-center gap-2 font-medium tabular-nums">
           <span className="font-display font-bold text-[#1e1a16]">
             {locale === 'zh' ? '九州疆域' : 'Realm'} {owned}/{DOMINATION_THRESHOLD}
           </span>
-          <span className="text-[#766855]">
-            {locale === 'zh'
-              ? `季补 粮+${income.grain} 兵+${income.army} 望+${income.fame}`
-              : `+${income.grain}G +${income.army}A +${income.fame}F/t`}
+          <span
+            className="text-[#766855] truncate"
+            title={
+              locale === 'zh'
+                ? `城池粮收+${income.grain} · 军耗-${upkeep}${armyType === 'cavalry' ? '(骑×2)' : ''}`
+                : `Territory +${income.grain}G · Army upkeep -${upkeep}G${armyType === 'cavalry' ? ' (Cav×2)' : ''}`
+            }
+          >
+            {locale === 'zh' ? (
+              <>
+                粮
+                <span className={netGrain < 0 ? 'font-semibold text-[#a82b20]' : 'font-semibold text-[#2f5a44]'}>
+                  {netGrain >= 0 ? `+${netGrain}` : netGrain}
+                </span>
+                {` 兵+${income.army} 望+${income.fame}`}
+              </>
+            ) : (
+              <>
+                G
+                <span className={netGrain < 0 ? 'font-semibold text-[#a82b20]' : 'font-semibold text-[#2f5a44]'}>
+                  {netGrain >= 0 ? `+${netGrain}` : netGrain}
+                </span>
+                {` A+${income.army} F+${income.fame}`}
+              </>
+            )}
           </span>
         </div>
         <span className="text-[10.5px] font-medium text-[#8a3a26] truncate max-w-[140px]">
@@ -79,9 +107,10 @@ export function TerritoryMap({
       </div>
 
       {/* SVG Ink-wash 9-Node Map */}
-      <div className="relative flex-1 px-2">
+      <div className="relative flex min-h-0 flex-1 items-center justify-center px-2 overflow-hidden">
         <svg
-          viewBox="0 0 440 222"
+          viewBox="0 0 440 228"
+          preserveAspectRatio="xMidYMid meet"
           className="h-full w-full select-none"
           role="region"
           aria-label={locale === 'zh' ? '三国疆域地图' : 'Three Kingdoms Territory Map'}
@@ -108,7 +137,7 @@ export function TerritoryMap({
             x="4"
             y="4"
             width="432"
-            height="214"
+            height="220"
             rx="10"
             fill="url(#mapInkWash)"
             stroke="#8f7b58"
@@ -269,7 +298,7 @@ export function TerritoryMap({
                 >
                   {locale === 'zh' ? node.name.zh : node.name.en}
                   {' · '}
-                  {'●'.repeat(Math.min(3, node.garrison))}
+                  {'●'.repeat(Math.min(4, node.garrison))}
                 </text>
               </g>
             );
@@ -278,7 +307,7 @@ export function TerritoryMap({
       </div>
 
       {/* Inline contextual Attack button when an adjacent enemy city is selected */}
-      <div className="flex min-h-[30px] items-center justify-between px-3 pb-1.5 text-[11px]">
+      <div className="flex shrink-0 min-h-[24px] items-center justify-between px-3 pb-1 text-[10.5px]">
         {selectedAttackable ? (
           <>
             <span className="text-[#5e5243]">

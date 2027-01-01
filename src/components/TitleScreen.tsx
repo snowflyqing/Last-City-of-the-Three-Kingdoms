@@ -89,27 +89,66 @@ export function TitleScreen({
           </div>
         </div>
 
-        {/* Compact hook card preview */}
-        <div className="memorial-card mt-2.5 flex w-full max-w-[338px] flex-col items-center rounded-xl px-4 py-2.5 text-center">
-          <div className="mb-1 scale-[0.82] -my-1.5">
-            <PortraitSeal portrait="cao_envoy" accentColor={activeKingdom.color} />
-          </div>
-          <p className="font-display text-[16px] font-bold leading-snug text-[#1e1a16]" style={{ textWrap: 'balance' }}>
-            {t.hookLine}
-          </p>
-          <div className="mt-1.5 flex items-center justify-center gap-3.5 text-[11px] text-[#766855] tabular-nums">
-            <span>
-              {t.bestRecord} {saveData.bestTurns} {t.seasonUnit}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {saveData.unlockedEndings.length}/{totalEndings} {t.unlockedEndings}
-            </span>
+        {/* Classical ink-wash scroll hook plaque */}
+        <div
+          className="memorial-card relative mt-3 flex w-full max-w-[356px] items-center gap-3.5 overflow-hidden rounded-lg px-3.5 py-3 text-left"
+          style={{
+            background:
+              'linear-gradient(135deg, #fbf5e6 0%, #f3e8cf 62%, #e9dab9 100%)',
+          }}
+        >
+          {/* Subtle top & bottom kingdom-tinted scroll rule */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px]"
+            style={{ backgroundColor: activeKingdom.color, opacity: 0.72 }}
+          />
+          {/* Antique stepped corner brackets */}
+          <span aria-hidden="true" className="pointer-events-none absolute top-2 left-2 h-2.5 w-2.5 border-t border-l border-[#8f7449]/55" />
+          <span aria-hidden="true" className="pointer-events-none absolute top-2 right-2 h-2.5 w-2.5 border-t border-r border-[#8f7449]/55" />
+          <span aria-hidden="true" className="pointer-events-none absolute bottom-2 left-2 h-2.5 w-2.5 border-b border-l border-[#8f7449]/55" />
+          <span aria-hidden="true" className="pointer-events-none absolute bottom-2 right-2 h-2.5 w-2.5 border-b border-r border-[#8f7449]/55" />
+
+          {/* Subtle watermark seal glyph in far right background */}
+          <span
+            aria-hidden="true"
+            className="font-display pointer-events-none absolute -right-1 -bottom-3 text-[64px] leading-none font-bold select-none"
+            style={{ color: activeKingdom.color, opacity: 0.06 }}
+          >
+            {activeKingdom.seal.zh}
+          </span>
+
+          <PortraitSeal portrait="cao_envoy" accentColor={activeKingdom.color} size="sm" />
+
+          <div className="relative z-10 min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 text-[10.5px] font-semibold tracking-wider text-[#943124]">
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#a82b20] shrink-0" />
+              <span className="truncate">
+                {locale === 'zh' ? '建安十三年 · 急报' : '208 AD · URGENT DISPATCH'}
+              </span>
+            </div>
+
+            <p
+              className="font-display mt-1 text-[16.5px] font-bold leading-snug tracking-wide text-[#1e1a16]"
+              style={{ textWrap: 'balance' }}
+            >
+              {t.hookLine}
+            </p>
+
+            <div className="mt-2 flex items-center gap-2 border-t border-[#8f7449]/25 pt-1.5 text-[10.5px] font-medium text-[#6f5f4a] tabular-nums">
+              <span>
+                {t.bestRecord} {saveData.bestTurns} {t.seasonUnit}
+              </span>
+              <span aria-hidden="true" className="opacity-50">·</span>
+              <span>
+                {saveData.unlockedEndings.length}/{totalEndings} {t.unlockedEndings}
+              </span>
+            </div>
           </div>
         </div>
 
         {/* Three Kingdoms Allegiance Selector */}
-        <div className="mt-3 w-full max-w-[356px]">
+        <div className="mt-3.5 w-full max-w-[356px]">
           <div className="mb-1 text-[11px] font-medium tracking-wide text-[#6b5c49]">
             {t.chooseKingdom}
           </div>
@@ -151,7 +190,7 @@ export function TitleScreen({
         </div>
 
         {/* Starting Advisor Build Selector */}
-        <div className="mt-4 w-full max-w-[356px]">
+        <div className="mt-3 w-full max-w-[356px]">
           <div className="mb-1 text-[11px] font-medium tracking-wide text-[#6b5c49]">
             {t.chooseAdvisor}
           </div>

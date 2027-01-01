@@ -1,8 +1,8 @@
 import React from 'react';
 import { KINGDOM_DEFS } from '../game/catalog';
-import { getDangerLevel } from '../game/engine';
+import { computeGarrisonPool, getArmyGrainUpkeep, getDangerLevel } from '../game/engine';
 import { FACTION_LABELS, MOOD_LABELS, STAT_LABELS, UI_TEXT, formatTurnDate } from '../game/i18n';
-import { EventCard, FactionKey, FactionMood, Locale, StatKey, Stats } from '../game/types';
+import { ArmyType, EventCard, FactionKey, FactionMood, Locale, StatKey, Stats } from '../game/types';
 import { BookIcon, PauseIcon, RefreshIcon, SoundIcon, StatIcon } from './HudIcons';
 
 export interface FloatingDelta {
@@ -16,6 +16,8 @@ interface TopHudProps {
   turn: number;
   maxTurns: number;
   stats: Stats;
+  armyType?: ArmyType;
+  barracksCount?: number;
   factions: FactionMood;
   upcomingCards: EventCard[];
   previewSide: 'left' | 'right' | 'third' | null;
@@ -44,6 +46,8 @@ export function TopHud({
   turn,
   maxTurns,
   stats,
+  armyType = 'infantry',
+  barracksCount = 0,
   factions,
   upcomingCards,
   previewSide,
@@ -58,6 +62,8 @@ export function TopHud({
 }: TopHudProps) {
   const t = UI_TEXT[locale];
   const progressPct = Math.min(100, Math.round((turn / maxTurns) * 100));
+  const armyUpkeep = getArmyGrainUpkeep(stats.army, armyType);
+  const baseTokens = computeGarrisonPool(stats.army, barracksCount);
   const previewChoice =
     previewSide === 'left'
       ? currentCard.left
@@ -70,10 +76,10 @@ export function TopHud({
   return (
     <header className="shrink-0 select-none">
       {/* Top bamboo trim */}
-      <div className="bamboo-strip-top h-2 w-full" />
+      <div className="bamboo-strip-top h-1.5 w-full [@media(min-height:740px)]:h-2" />
 
       {/* Utility bar + date */}
-      <div className="flex items-center justify-between gap-2 px-3 pt-2 pb-1.5 sm:px-3.5">
+      <div className="flex items-center justify-between gap-2 px-3 pt-1.5 pb-1 sm:px-3.5">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <span
@@ -169,7 +175,7 @@ export function TopHud({
 
       {/* Four core balance stats with preview dots + floating delta juice */}
       <div
-        className="mx-3.5 grid grid-cols-4 gap-2 rounded-lg border border-[#8f7b58]/35 bg-[#f5ecd7]/70 px-2.5 py-2"
+        className="mx-3 grid grid-cols-4 gap-1.5 rounded-lg border border-[#8f7b58]/35 bg-[#f5ecd7]/70 px-2 py-1.5 sm:mx-3.5 [@media(min-height:740px)]:gap-2 [@media(min-height:740px)]:px-2.5 [@media(min-height:740px)]:py-2"
         title={t.dangerZeroTitle}
       >
         {STAT_ORDER.map((key) => {
@@ -196,7 +202,7 @@ export function TopHud({
               )}
 
               {/* Preview hint dot (no exact numeric leak!) */}
-              <div className="flex h-2.5 items-center justify-center">
+              <div className="flex h-1.5 items-center justify-center [@media(min-height:740px)]:h-2.5">
                 {delta !== 0 ? (
                   <span
                     className={`${dotSize} rounded-full transition-transform duration-150 ${
@@ -209,7 +215,7 @@ export function TopHud({
               </div>
 
               <div
-                className={`relative flex h-9 w-9 items-center justify-center rounded-md border ${
+                className={`relative flex h-7 w-7 [@media(min-height:740px)]:h-9 [@media(min-height:740px)]:w-9 items-center justify-center rounded-md border ${
                   isCritical
                     ? 'border-[#a82b20] bg-[#a82b20]/10 text-[#a82b20]'
                     : isWarn
@@ -242,13 +248,38 @@ export function TopHud({
                   {val}
                 </span>
               </div>
+              <span
+                className={`mt-0.5 text-[9.5px] leading-none tabular-nums whitespace-nowrap ${
+                  key === 'grain'
+                    ? 'font-medium text-[#993326]'
+                    : key === 'army'
+                      ? 'font-medium text-[#344a63]'
+                      : 'text-transparent select-none'
+                }`}
+                aria-hidden={key !== 'grain' && key !== 'army'}
+                data-testid={key === 'grain' ? 'hud-grain-upkeep' : key === 'army' ? 'hud-army-tokens' : undefined}
+              >
+                {key === 'grain'
+                  ? locale === 'zh'
+                    ? armyType === 'cavalry'
+                      ? `耗粮-${armyUpkeep}·骑`
+                      : `耗粮-${armyUpkeep}/季`
+                    : armyType === 'cavalry'
+                      ? `-${armyUpkeep}G·C`
+                      : `-${armyUpkeep}G/t`
+                  : key === 'army'
+                    ? locale === 'zh'
+                      ? `兵符 ${baseTokens}/季`
+                      : `${baseTokens} tok/t`
+                    : '·'}
+              </span>
             </div>
           );
         })}
       </div>
 
       {/* Wei / Shu / Wu faction attitude strip */}
-      <div className="mt-1.5 flex items-center justify-center gap-3.5 px-4 text-[11px] text-[#5e5243]">
+      <div className="mt-1 flex items-center justify-center gap-3.5 px-4 text-[11px] text-[#5e5243]">
         {FACTION_ORDER.map((fk) => {
           const mood = factions[fk];
           const previewDelta = previewChoice?.effect.factions?.[fk] ?? 0;
@@ -302,7 +333,7 @@ export function TopHud({
       {/* Unboxed 2-season Intel Forecast strip so players can plan ahead */}
       {upcomingCards.length > 0 && (
         <div
-          className="mt-1 hidden items-center justify-center gap-2 px-4 text-[10.5px] text-[#6b5c49] sm:flex"
+          className="mt-1 hidden items-center justify-center gap-2 px-4 text-[10.5px] text-[#6b5c49] [@media(min-height:780px)]:flex"
           data-testid="forecast-strip"
         >
           <span className="font-semibold text-[#8a3a26] shrink-0">{t.forecastLabel}:</span>

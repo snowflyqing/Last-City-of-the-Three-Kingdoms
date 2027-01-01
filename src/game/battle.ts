@@ -1,4 +1,4 @@
-import { BattleRoundLog, BattleState, EnemyUnitType, FactionKey, MapNode, TacticId } from './types';
+import { ArmyType, BattleRoundLog, BattleState, EnemyUnitType, FactionKey, MapNode, TacticId } from './types';
 
 export const TACTIC_META: Record<
   TacticId,
@@ -44,17 +44,23 @@ const ENEMY_GENERALS: Record<FactionKey, { zh: string; en: string }> = {
 
 const UNIT_ORDER: EnemyUnitType[] = ['cavalry', 'infantry', 'siege'];
 
+/**
+ * Enemy generals now meaningfully outweigh the player force in HP and raw damage.
+ * Winning requires Scouting intent, picking the counter tactic, and landing the Golden Seal.
+ */
 export function createBattleState(
   node: MapNode,
   playerArmy: number,
   scouted: boolean,
   isDefensiveSiege: boolean,
   turn: number,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  armyType: ArmyType = 'infantry'
 ): BattleState {
-  const scale = isDefensiveSiege ? 1.1 : 1;
-  const enemyMaxHp = Math.round((44 + node.garrison * 16 + Math.min(24, Math.floor(turn / 2))) * scale);
-  const playerMaxHp = Math.max(45, Math.min(110, Math.round(45 + playerArmy * 0.7)));
+  const scale = isDefensiveSiege ? 1.15 : 1;
+  const enemyMaxHp = Math.round((72 + node.garrison * 22 + Math.min(36, Math.floor(turn * 0.9))) * scale);
+  const cavalryHpBonus = !isDefensiveSiege && armyType === 'cavalry' ? 10 : 0;
+  const playerMaxHp = Math.max(48, Math.min(106, Math.round(42 + playerArmy * 0.58) + cavalryHpBonus));
   const intent = UNIT_ORDER[Math.floor((rng() * 3 + turn) % 3)];
 
   return {
@@ -72,6 +78,8 @@ export function createBattleState(
     scoutRevealed: scouted,
     logs: [],
     result: 'ongoing',
+    armyType,
+    skillsUsed: 0,
   };
 }
 
@@ -80,9 +88,8 @@ export function getCounterOutcome(
   enemyUnit: EnemyUnitType
 ): 'counter' | 'draw' | 'countered' {
   if (tactic === 'charge') return 'draw';
-  const meta = TACTIC_META[tactic];
-  if (meta.beats === enemyUnit) return 'counter';
-  // Cyclic weakness: fire weak vs cavalry, ambush weak vs siege, fortify weak vs infantry
+  const meta = Tactic_Beats(tactic);
+  if (meta === enemyUnit) return 'counter';
   if (
     (tactic === 'fire' && enemyUnit === 'cavalry') ||
     (tactic === 'ambush' && enemyUnit === 'siege') ||
@@ -93,8 +100,11 @@ export function getCounterOutcome(
   return 'draw';
 }
 
+function Tactic_Beats(tactic: TacticId): EnemyUnitType | undefined {
+  return TACTIC_META[tactic].beats;
+}
+
 export function isTimingSweetSpot(progress: number): boolean {
-  // Closing ring progress 0..1; golden band around 0.60..0.88
   return progress >= 0.58 && progress <= 0.9;
 }
 
@@ -106,24 +116,36 @@ export function resolveBattleRound(
 ): BattleState {
   if (battle.result !== 'ongoing') return battle;
 
-  const outcome = getCounterOutcome(tactic, battle.enemyIntent);
-  let enemyDmg = 18;
-  let playerDmg = 14;
+  // Passive defense cannot use aggressive Charge skill
+  const effectiveTactic: TacticId =
+    battle.isDefensiveSiege && tactic === 'charge' ? 'fortify' : tactic;
+  const outcome = getCounterOutcome(effectiveTactic, battle.enemyIntent);
+  let enemyDmg = 24;
+  let playerDmg = 24;
 
-  if (tactic === 'charge') {
-    enemyDmg = 26;
-    playerDmg = 18;
+  if (effectiveTactic === 'charge') {
+    enemyDmg = 34;
+    playerDmg = 32;
   } else if (outcome === 'counter') {
-    enemyDmg = 29;
-    playerDmg = 6;
+    enemyDmg = 34;
+    playerDmg = 14;
   } else if (outcome === 'countered') {
-    enemyDmg = 11;
-    playerDmg = 21;
+    enemyDmg = 14;
+    playerDmg = 36;
+  }
+
+  // Cavalry hits 25% harder on active offense (at 2x grain upkeep)
+  if (!battle.isDefensiveSiege && battle.armyType === 'cavalry') {
+    enemyDmg = Math.round(enemyDmg * 1.25);
+  }
+  // Defending behind city walls mitigates incoming damage by 35%
+  if (battle.isDefensiveSiege) {
+    playerDmg = Math.round(playerDmg * 0.65);
   }
 
   if (perfectTiming) {
-    enemyDmg = Math.round(enemyDmg * 1.4);
-    playerDmg = Math.round(playerDmg * 0.6);
+    enemyDmg = Math.round(enemyDmg * 1.38);
+    playerDmg = Math.round(playerDmg * 0.62);
   }
 
   const nextEnemyHp = Math.max(0, battle.enemyHp - enemyDmg);
@@ -131,7 +153,7 @@ export function resolveBattleRound(
 
   const log: BattleRoundLog = {
     round: battle.round,
-    playerTactic: tactic,
+    playerTactic: effectiveTactic,
     enemyUnit: battle.enemyIntent,
     outcome,
     perfectTiming,

@@ -8,7 +8,7 @@ import {
   MapNodeId,
 } from './types';
 
-export const DOMINATION_THRESHOLD = 7; // Own 7+ of 9 nodes for early Unification Victory!
+export const DOMINATION_THRESHOLD = 7; // Own 7+ of 9 nodes for Unification Victory!
 
 interface NodeTemplate {
   id: MapNodeId;
@@ -106,32 +106,34 @@ const NODE_TEMPLATES: NodeTemplate[] = [
   },
 ];
 
+/**
+ * True "Last City" underdog start: player holds ONLY 2 cities (capital + 1 outpost),
+ * while rival warlords command 7 fortified territories with stronger garrisons (3-4).
+ */
 export function createInitialMap(kingdom: FactionKey): MapNode[] {
+  const outpostByKingdom: Record<FactionKey, MapNodeId> = {
+    wei: 'xuchang',
+    shu: 'jingzhou',
+    wu: 'huainan',
+  };
+  const rivalA: FactionKey = kingdom === 'wei' ? 'shu' : 'wei';
+  const rivalB: FactionKey = kingdom === 'wu' ? 'shu' : 'wu';
+
   return NODE_TEMPLATES.map((tpl) => {
-    let owner: FactionKey = tpl.defaultOwner;
-    let garrison = 2;
+    let owner: FactionKey;
+    let garrison = 3;
 
-    if (tpl.id === 'guchang') {
+    if (tpl.id === 'guchang' || tpl.id === outpostByKingdom[kingdom]) {
       owner = kingdom;
+      garrison = tpl.isCapital ? 2 : 2;
+    } else if (tpl.defaultOwner !== kingdom) {
+      owner = tpl.defaultOwner;
+      garrison = tpl.type === 'barracks' || tpl.type === 'hub' ? 4 : 3;
+    } else {
+      // Redistribute former home-region cities to rivals so every player starts 2 vs 7!
+      owner = tpl.id === 'jizhou' || tpl.id === 'chengdu' ? rivalA : rivalB;
       garrison = 3;
-    } else if (kingdom === 'wei' && tpl.id === 'xuchang') {
-      owner = 'wei';
-      garrison = 3;
-    } else if (kingdom === 'shu' && tpl.id === 'jingzhou') {
-      owner = 'shu';
-      garrison = 2;
-    } else if (kingdom === 'wu' && tpl.id === 'huainan') {
-      owner = 'wu';
-      garrison = 2;
     }
-
-    // Balance initial rival strongholds so every kingdom starts with 3-4 adjacent border targets
-    if (kingdom === 'wei' && tpl.id === 'hanzhong') owner = 'shu';
-    if (kingdom === 'wei' && tpl.id === 'huainan') owner = 'wu';
-    if (kingdom === 'shu' && tpl.id === 'xuchang') owner = 'wei';
-    if (kingdom === 'shu' && tpl.id === 'huainan') owner = 'wu';
-    if (kingdom === 'wu' && tpl.id === 'jingzhou') owner = 'shu';
-    if (kingdom === 'wu' && tpl.id === 'xuchang') owner = 'wei';
 
     return {
       id: tpl.id,
@@ -224,6 +226,10 @@ const LANE_DEFS: { id: DefenseLaneId; name: { zh: string; en: string } }[] = [
 
 const UNIT_CYCLE: EnemyUnitType[] = ['cavalry', 'infantry', 'siege'];
 
+/**
+ * Generates genuinely threatening waves where total enemy pressure EXCEEDS your default
+ * 3 garrison tokens right from Season 1, forcing real triage or Drill AP investments.
+ */
 export function generateDefenseWave(
   turn: number,
   kingdom: FactionKey,
@@ -238,10 +244,11 @@ export function generateDefenseWave(
     return pool[idx % pool.length];
   };
 
-  // Early game: 2 threatened lanes; Mid/Late or final siege: all 3 lanes heated!
-  const activeLaneCount = turn >= 20 || turn % 4 === 0 ? 3 : 2;
+  // Early game: 2 heated lanes totaling 4 threat (> 3 starting tokens!);
+  // Mid/Late & Winter: ALL 3 lanes under pressure (5-9 total threat!).
+  const activeLaneCount = turn >= 10 || turn % 4 === 0 ? 3 : 2;
   const calmIdx = activeLaneCount === 2 ? Math.floor(rng() * 3) : -1;
-  const baseThreat = turn >= 36 ? 3 : turn >= 16 ? 2 : 1;
+  const baseThreat = turn >= 28 ? 3 : 2;
 
   return LANE_DEFS.map((lane, i) => {
     if (i === calmIdx) {
@@ -256,9 +263,10 @@ export function generateDefenseWave(
       };
     }
 
-    const extra = turn >= 8 && rng() > 0.52 ? 1 : 0;
+    const hostileBoost = factions[activeAttacker(i)] <= -2 ? 1 : 0;
+    const extra = turn >= 14 && rng() > 0.55 ? 1 : 0;
     const passMitigation = passCount > 0 && i === 0 ? 1 : 0;
-    const threat = Math.max(1, Math.min(3, baseThreat + extra - passMitigation));
+    const threat = Math.max(2, Math.min(3, baseThreat + extra + hostileBoost - passMitigation));
 
     return {
       id: lane.id,

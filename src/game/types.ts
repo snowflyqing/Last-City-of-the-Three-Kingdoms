@@ -10,6 +10,8 @@ export type AdvisorId = 'quartermaster' | 'tactician' | 'elder';
 
 export type StratagemId = 'empty_fort' | 'borrow_arrows' | 'hidden_passage' | 'chain_plot';
 
+export type ArmyType = 'infantry' | 'cavalry';
+
 export type DiplomacyActionId = 'gift' | 'market' | 'rumor';
 
 export type PortraitId =
@@ -231,7 +233,14 @@ export interface BattleState {
   enemyIntent: EnemyUnitType;
   scoutRevealed: boolean;
   logs: BattleRoundLog[];
-  result: 'ongoing' | 'won' | 'lost';
+  result: 'ongoing' | 'won' | 'lost' | 'retreated';
+  armyType?: ArmyType;
+  armyLost?: number;
+  enemyGarrisonLost?: number;
+  grainDelta?: number;
+  fameDelta?: number;
+  capturedNode?: boolean;
+  skillsUsed?: number;
 }
 
 export interface SeasonResolution {
@@ -241,7 +250,19 @@ export interface SeasonResolution {
   incomeGrain: number;
   incomeArmy: number;
   incomeFame: number;
+  armyUpkeep: number;
   winterDrain: number;
+  lanes?: DefenseLane[];
+  armyType?: ArmyType;
+  defenseArmyLoss?: number;
+  enemyGarrisonLost?: number;
+  enemyMarchFromName?: { zh: string; en: string } | null;
+  lostCityName?: { zh: string; en: string } | null;
+  breachedGrainLoss?: number;
+  breachedPeopleLoss?: number;
+  heldFameGain?: number;
+  passMitigated?: boolean;
+  totalDeltas?: Partial<Record<StatKey, number>>;
   summary: { zh: string; en: string };
 }
 
@@ -293,6 +314,8 @@ export interface GameState {
   garrisonTokens: number; // unassigned 兵符 available to deploy this season
   totalGarrisonPool: number; // total tokens granted this season
   scouted: boolean;
+  /** Current force composition: infantry (1x grain) or cavalry (2x grain, stronger offense) */
+  armyType: ArmyType;
   /** Optional active battle duel modal */
   battle: BattleState | null;
   /** Threat target node from an enemy faction (for arrow visualization) */

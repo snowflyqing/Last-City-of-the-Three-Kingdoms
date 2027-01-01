@@ -15,6 +15,7 @@ import {
   ActiveBoardView,
   AdvisorId,
   ApActionId,
+  ArmyType,
   DefenseLaneId,
   DiplomacyActionId,
   EndingId,
@@ -255,11 +256,89 @@ function pickNextStratagem(held: StratagemId[], rng: () => number): StratagemId 
   return pool[Math.max(0, Math.min(pool.length - 1, idx))];
 }
 
-function computeGarrisonPool(army: number, barracksCount: number): number {
-  let pool = 3;
-  if (army >= 62) pool += 1;
-  if (barracksCount >= 1) pool += 1;
-  return Math.min(5, pool);
+export function computeGarrisonPool(army: number, barracksCount: number): number {
+  let base = 1;
+  if (army >= 82) base = 5;
+  else if (army >= 65) base = 4;
+  else if (army >= 45) base = 3;
+  else if (army >= 25) base = 2;
+  return Math.min(6, base + (barracksCount >= 1 ? 1 : 0));
+}
+
+export function getArmyGrainUpkeep(army: number, armyType: ArmyType = 'infantry'): number {
+  let base = 1;
+  if (army >= 82) base = 5;
+  else if (army >= 65) base = 4;
+  else if (army >= 45) base = 3;
+  else if (army >= 25) base = 2;
+  return base * (armyType === 'cavalry' ? 2 : 1);
+}
+
+export function getArmyNextThreshold(army: number): number | null {
+  if (army < 25) return 25;
+  if (army < 45) return 45;
+  if (army < 65) return 65;
+  if (army < 82) return 82;
+  return null;
+}
+
+function countOwnedBarracks(nodes: GameState['mapNodes'], kingdom: FactionKey): number {
+  return nodes.filter((n) => n.owner === kingdom && n.type === 'barracks').length;
+}
+
+function syncGarrisonWithArmy(
+  garrisonTokens: number,
+  totalGarrisonPool: number,
+  defenseLanes: GameState['defenseLanes'],
+  prevArmy: number,
+  nextArmy: number,
+  prevBarracks: number,
+  nextBarracks: number
+): {
+  garrisonTokens: number;
+  totalGarrisonPool: number;
+  defenseLanes: GameState['defenseLanes'];
+  tokenDelta: number;
+} {
+  const diff =
+    computeGarrisonPool(nextArmy, nextBarracks) -
+    computeGarrisonPool(prevArmy, prevBarracks);
+  if (diff === 0) {
+    return { garrisonTokens, totalGarrisonPool, defenseLanes, tokenDelta: 0 };
+  }
+  if (diff > 0) {
+    return {
+      garrisonTokens: garrisonTokens + diff,
+      totalGarrisonPool: totalGarrisonPool + diff,
+      defenseLanes,
+      tokenDelta: diff,
+    };
+  }
+  // Remove unassigned tokens first, then withdraw from the highest-defended lanes
+  let toRemove = -diff;
+  const nextPool = Math.max(1, totalGarrisonPool - toRemove);
+  let nextTokens = garrisonTokens;
+  if (nextTokens >= toRemove) {
+    nextTokens -= toRemove;
+    return { garrisonTokens: nextTokens, totalGarrisonPool: nextPool, defenseLanes, tokenDelta: diff };
+  }
+  toRemove -= nextTokens;
+  nextTokens = 0;
+  const nextLanes = defenseLanes.map((l) => ({ ...l }));
+  while (toRemove > 0) {
+    let pickIdx = -1;
+    let maxDef = 0;
+    for (let i = 0; i < nextLanes.length; i++) {
+      if (nextLanes[i].defenders > maxDef) {
+        maxDef = nextLanes[i].defenders;
+        pickIdx = i;
+      }
+    }
+    if (pickIdx === -1) break;
+    nextLanes[pickIdx].defenders -= 1;
+    toRemove -= 1;
+  }
+  return { garrisonTokens: nextTokens, totalGarrisonPool: nextPool, defenseLanes: nextLanes, tokenDelta: diff };
 }
 
 function buildSnapshot(
@@ -338,10 +417,16 @@ export function createInitialGameState(
     totalGarrisonPool: pool,
     scouted: false,
     battle: null,
+    armyType: 'infantry',
     enemyMarchFrom: march?.from ?? null,
     enemyMarchTo: march?.to ?? null,
     lastResolution: null,
   };
+}
+
+export function setArmyType(prev: GameState, armyType: ArmyType): GameState {
+  if (prev.armyType === armyType) return prev;
+  return { ...prev, armyType };
 }
 
 export interface StepResult {
@@ -559,6 +644,17 @@ export function applyChoice(
     };
   }
 
+  const barracksCount = countOwnedBarracks(prev.mapNodes, prev.kingdom);
+  const syncedGarrison = syncGarrisonWithArmy(
+    prev.garrisonTokens,
+    prev.totalGarrisonPool,
+    prev.defenseLanes,
+    prev.stats.army,
+    nextStats.army,
+    barracksCount,
+    barracksCount
+  );
+
   return {
     state: {
       ...prev,
@@ -574,6 +670,9 @@ export function applyChoice(
       highlights: nextHighlights,
       lastOutcome,
       hostileTriggered,
+      garrisonTokens: syncedGarrison.garrisonTokens,
+      totalGarrisonPool: syncedGarrison.totalGarrisonPool,
+      defenseLanes: syncedGarrison.defenseLanes,
     },
     ended: false,
     endingId: null,
@@ -653,8 +752,8 @@ export function applyApAction(
   let toastEn = '';
 
   if (action === 'farm') {
-    const g = 6 + grainOwned * 2 + (prev.advisorId === 'quartermaster' ? 2 : 0);
-    const p = 4 + (prev.kingdom === 'shu' ? 2 : 0);
+    const g = 5 + grainOwned * 2 + (prev.advisorId === 'quartermaster' ? 2 : 0);
+    const p = 3 + (prev.kingdom === 'shu' ? 2 : 0);
     nextStats.grain = clampStat(nextStats.grain + g);
     nextStats.people = clampStat(nextStats.people + p);
     deltas.grain = g;
@@ -662,17 +761,32 @@ export function applyApAction(
     toastZh = `屯田开仓：粮草+${g}，民心+${p}`;
     toastEn = `Farmed: Grain +${g}, People +${p}`;
   } else if (action === 'drill') {
-    const a = 6 + barracksOwned * 2 + (prev.kingdom === 'wei' ? 2 : 0);
-    const g = -3;
+    const a = 8 + barracksOwned * 2 + (prev.kingdom === 'wei' ? 2 : 0);
+    const g = -5;
+    const p = prev.kingdom === 'wei' ? -6 : prev.advisorId === 'elder' ? -4 : -5;
     nextStats.army = clampStat(nextStats.army + a);
     nextStats.grain = clampStat(nextStats.grain + g);
+    nextStats.people = clampStat(nextStats.people + p);
     deltas.army = a;
     deltas.grain = g;
-    nextTokens += 1;
-    nextPool += 1;
+    deltas.people = p;
+    const synced = syncGarrisonWithArmy(
+      nextTokens,
+      nextPool,
+      prev.defenseLanes,
+      prev.stats.army,
+      nextStats.army,
+      barracksOwned,
+      barracksOwned
+    );
+    nextTokens = synced.garrisonTokens + 1;
+    nextPool = synced.totalGarrisonPool + 1;
     nextBoardView = 'defense';
-    toastZh = `整军备战：兵力+${a}，额外获 1 枚兵符`;
-    toastEn = `Drilled: Army +${a}, +1 Garrison Token`;
+    const upkeepNow = getArmyGrainUpkeep(nextStats.army);
+    const tierNoteZh = synced.tokenDelta > 0 ? `（升档再+${synced.tokenDelta}符）` : '';
+    const tierNoteEn = synced.tokenDelta > 0 ? ` (+${synced.tokenDelta} tier)` : '';
+    toastZh = `征兵整军：兵力+${a}，粮${g}，民心${p}，兵符+${1 + synced.tokenDelta}${tierNoteZh} · 军耗-${upkeepNow}粮/季`;
+    toastEn = `Drafted: Army +${a}, Grain ${g}, People ${p}, +${1 + synced.tokenDelta} tok${tierNoteEn} · -${upkeepNow}G/t`;
   } else if (action === 'scout') {
     const f = 3;
     nextStats.fame = clampStat(nextStats.fame + f);
@@ -745,16 +859,25 @@ export function applyApAction(
 export function launchBattleOnNode(
   prev: GameState,
   targetNodeId: MapNodeId,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  isDefensiveSiege = false
 ): { state: GameState; started: boolean } {
   if (prev.screen !== 'playing' || prev.battle || prev.ap <= 0) {
     return { state: prev, started: false };
   }
-  if (!isAttackable(prev.mapNodes, prev.kingdom, targetNodeId)) {
+  if (!isDefensiveSiege && !isAttackable(prev.mapNodes, prev.kingdom, targetNodeId)) {
     return { state: prev, started: false };
   }
   const node = getNodeById(prev.mapNodes, targetNodeId);
-  const battle = createBattleState(node, prev.stats.army, prev.scouted, false, prev.turn, rng);
+  const battle = createBattleState(
+    node,
+    prev.stats.army,
+    prev.scouted,
+    isDefensiveSiege,
+    prev.turn,
+    rng,
+    prev.armyType
+  );
   return {
     state: {
       ...prev,
@@ -766,41 +889,74 @@ export function launchBattleOnNode(
   };
 }
 
-export function playBattleRoundAction(
+function finalizeBattleOutcome(
   prev: GameState,
-  tactic: TacticId,
-  perfectTiming: boolean,
-  rng: () => number = Math.random
+  rawBattle: NonNullable<GameState['battle']>,
+  nextStratagems: StratagemId[] = prev.stratagems
 ): {
   state: GameState;
   ended: boolean;
   endingId: EndingId | null;
   capturedNode: boolean;
 } {
-  if (!prev.battle || prev.battle.result !== 'ongoing') {
-    return { state: prev, ended: false, endingId: null, capturedNode: false };
-  }
-
-  const nextBattle = resolveBattleRound(prev.battle, tactic, perfectTiming, rng);
+  let nextBattle = rawBattle;
   let nextNodes = prev.mapNodes;
   const nextStats: Stats = { ...prev.stats };
   const nextFactions: FactionMood = { ...prev.factions };
   let capturedNode = false;
+  const defenseScale = nextBattle.isDefensiveSiege ? 0.6 : 1;
 
   if (nextBattle.result === 'won') {
-    capturedNode = true;
-    nextNodes = prev.mapNodes.map((n) =>
-      n.id === nextBattle.targetNodeId
-        ? { ...n, owner: prev.kingdom, garrison: 2 }
-        : n
-    );
+    capturedNode = !nextBattle.isDefensiveSiege;
+    const hpLostRatio =
+      (nextBattle.playerMaxHp - nextBattle.playerHp) / Math.max(1, nextBattle.playerMaxHp);
+    const baseArmyLost = Math.max(12, Math.min(20, Math.round(10 + hpLostRatio * 12)));
+    const armyLost = Math.max(1, Math.round(baseArmyLost * defenseScale));
+    const targetNode = getNodeById(prev.mapNodes, nextBattle.targetNodeId);
+    const enemyGarrisonLost = capturedNode ? targetNode.garrison : Math.min(targetNode.garrison, 1);
+    if (capturedNode) {
+      // Occupying force starts battered (garrison 1) after heavy mutual siege casualties
+      nextNodes = prev.mapNodes.map((n) =>
+        n.id === nextBattle.targetNodeId
+          ? { ...n, owner: prev.kingdom, garrison: 1 }
+          : n
+      );
+      nextStats.grain = clampStat(nextStats.grain + 6);
+      nextFactions[nextBattle.enemyFaction] = clampMood(nextFactions[nextBattle.enemyFaction] - 1);
+    }
     nextStats.fame = clampStat(nextStats.fame + 7);
-    nextStats.grain = clampStat(nextStats.grain + 6);
-    nextStats.army = clampStat(nextStats.army - 4);
-    nextFactions[nextBattle.enemyFaction] = clampMood(nextFactions[nextBattle.enemyFaction] - 1);
+    nextStats.army = clampStat(nextStats.army - armyLost);
+    nextBattle = {
+      ...nextBattle,
+      armyLost,
+      enemyGarrisonLost,
+      grainDelta: capturedNode ? 6 : 0,
+      fameDelta: 7,
+      capturedNode,
+    };
   } else if (nextBattle.result === 'lost') {
-    nextStats.army = clampStat(nextStats.army - 9);
-    nextStats.fame = clampStat(nextStats.fame - 4);
+    const armyLost = Math.max(1, Math.round(20 * defenseScale));
+    const dmgRatio =
+      (nextBattle.enemyMaxHp - nextBattle.enemyHp) / Math.max(1, nextBattle.enemyMaxHp);
+    const targetNode = getNodeById(prev.mapNodes, nextBattle.targetNodeId);
+    const rawEnemyLoss = dmgRatio >= 0.6 ? 2 : dmgRatio >= 0.25 ? 1 : 0;
+    const nextGarrison = Math.max(1, targetNode.garrison - rawEnemyLoss);
+    const enemyGarrisonLost = targetNode.garrison - nextGarrison;
+    if (enemyGarrisonLost > 0) {
+      nextNodes = prev.mapNodes.map((n) =>
+        n.id === nextBattle.targetNodeId ? { ...n, garrison: nextGarrison } : n
+      );
+    }
+    nextStats.army = clampStat(nextStats.army - armyLost);
+    nextStats.fame = clampStat(nextStats.fame - 8);
+    nextBattle = {
+      ...nextBattle,
+      armyLost,
+      enemyGarrisonLost,
+      grainDelta: 0,
+      fameDelta: -8,
+      capturedNode: false,
+    };
   }
 
   // Check unification victory (7+ of 9 territories)
@@ -822,7 +978,8 @@ export function playBattleRoundAction(
         mapNodes: nextNodes,
         stats: nextStats,
         factions: nextFactions,
-        battle: null,
+        stratagems: nextStratagems,
+        battle: nextBattle,
         snapshot,
       },
       ended: true,
@@ -849,7 +1006,8 @@ export function playBattleRoundAction(
         mapNodes: nextNodes,
         stats: nextStats,
         factions: nextFactions,
-        battle: null,
+        stratagems: nextStratagems,
+        battle: nextBattle,
         snapshot,
       },
       ended: true,
@@ -858,13 +1016,29 @@ export function playBattleRoundAction(
     };
   }
 
+  const prevBarracks = countOwnedBarracks(prev.mapNodes, prev.kingdom);
+  const nextBarracks = countOwnedBarracks(nextNodes, prev.kingdom);
+  const syncedGarrison = syncGarrisonWithArmy(
+    prev.garrisonTokens,
+    prev.totalGarrisonPool,
+    prev.defenseLanes,
+    prev.stats.army,
+    nextStats.army,
+    prevBarracks,
+    nextBarracks
+  );
+
   return {
     state: {
       ...prev,
       mapNodes: nextNodes,
       stats: nextStats,
       factions: nextFactions,
+      stratagems: nextStratagems,
       battle: nextBattle,
+      garrisonTokens: syncedGarrison.garrisonTokens,
+      totalGarrisonPool: syncedGarrison.totalGarrisonPool,
+      defenseLanes: syncedGarrison.defenseLanes,
     },
     ended: false,
     endingId: null,
@@ -872,18 +1046,171 @@ export function playBattleRoundAction(
   };
 }
 
-export function closeBattle(prev: GameState): GameState {
-  if (!prev.battle) return prev;
-  // Retreating mid-battle costs small army morale
-  const nextStats = { ...prev.stats };
-  if (prev.battle.result === 'ongoing') {
-    nextStats.army = clampStat(nextStats.army - 3);
+export function useBattleStratagem(
+  prev: GameState,
+  stratagemIndex = 0
+): {
+  state: GameState;
+  usedId: StratagemId | null;
+  ended: boolean;
+  endingId: EndingId | null;
+  capturedNode: boolean;
+} {
+  if (
+    prev.screen !== 'playing' ||
+    !prev.battle ||
+    prev.battle.result !== 'ongoing' ||
+    prev.battle.isDefensiveSiege ||
+    prev.stratagems.length === 0
+  ) {
+    return { state: prev, usedId: null, ended: false, endingId: null, capturedNode: false };
   }
+
+  const safeIdx = Math.max(0, Math.min(prev.stratagems.length - 1, stratagemIndex));
+  const usedId = prev.stratagems[safeIdx];
+  const nextStratagems = prev.stratagems.filter((_, i) => i !== safeIdx);
+
+  let enemyHp = prev.battle.enemyHp;
+  let playerHp = prev.battle.playerHp;
+  let enemyIntent = prev.battle.enemyIntent;
+
+  switch (usedId) {
+    case 'empty_fort':
+      enemyHp = Math.max(0, enemyHp - 18);
+      playerHp = Math.min(prev.battle.playerMaxHp, playerHp + 16);
+      break;
+    case 'borrow_arrows':
+      enemyHp = Math.max(0, enemyHp - 28);
+      playerHp = Math.min(prev.battle.playerMaxHp, playerHp + 10);
+      break;
+    case 'hidden_passage':
+      enemyHp = Math.max(0, enemyHp - 34);
+      break;
+    case 'chain_plot':
+      enemyHp = Math.max(0, enemyHp - 22);
+      enemyIntent = 'infantry';
+      break;
+  }
+
+  const nextBattle: NonNullable<GameState['battle']> = {
+    ...prev.battle,
+    enemyHp,
+    playerHp,
+    enemyIntent,
+    scoutRevealed: true,
+    skillsUsed: (prev.battle.skillsUsed ?? 0) + 1,
+    result: enemyHp <= 0 ? 'won' : 'ongoing',
+  };
+
+  const finalized = finalizeBattleOutcome(prev, nextBattle, nextStratagems);
+  return { ...finalized, usedId };
+}
+
+export function playBattleRoundAction(
+  prev: GameState,
+  tactic: TacticId,
+  perfectTiming: boolean,
+  rng: () => number = Math.random
+): {
+  state: GameState;
+  ended: boolean;
+  endingId: EndingId | null;
+  capturedNode: boolean;
+} {
+  if (!prev.battle || prev.battle.result !== 'ongoing') {
+    return { state: prev, ended: false, endingId: null, capturedNode: false };
+  }
+
+  const nextBattle = resolveBattleRound(prev.battle, tactic, perfectTiming, rng);
+  return finalizeBattleOutcome(prev, nextBattle);
+}
+
+export function retreatBattle(prev: GameState): GameState {
+  if (!prev.battle || prev.battle.result !== 'ongoing') return prev;
+  const defenseScale = prev.battle.isDefensiveSiege ? 0.6 : 1;
+  const nextStats = { ...prev.stats };
+  let nextNodes = prev.mapNodes;
+  const hpLostRatio =
+    (prev.battle.playerMaxHp - prev.battle.playerHp) / Math.max(1, prev.battle.playerMaxHp);
+  const rawRetreatLoss = Math.max(6, Math.min(14, Math.round(5 + hpLostRatio * 10)));
+  const retreatLoss = Math.max(1, Math.round(rawRetreatLoss * defenseScale));
+  nextStats.army = clampStat(nextStats.army - retreatLoss);
+
+  const dmgRatio =
+    (prev.battle.enemyMaxHp - prev.battle.enemyHp) / Math.max(1, prev.battle.enemyMaxHp);
+  const rawEnemyLoss = dmgRatio >= 0.6 ? 2 : dmgRatio >= 0.25 ? 1 : 0;
+  let enemyGarrisonLost = 0;
+  if (rawEnemyLoss > 0) {
+    const targetNode = getNodeById(prev.mapNodes, prev.battle.targetNodeId);
+    const nextGarrison = Math.max(1, targetNode.garrison - rawEnemyLoss);
+    enemyGarrisonLost = targetNode.garrison - nextGarrison;
+    if (enemyGarrisonLost > 0) {
+      nextNodes = prev.mapNodes.map((n) =>
+        n.id === prev.battle!.targetNodeId ? { ...n, garrison: nextGarrison } : n
+      );
+    }
+  }
+
+  const nextBattle: NonNullable<GameState['battle']> = {
+    ...prev.battle,
+    result: 'retreated',
+    armyLost: retreatLoss,
+    enemyGarrisonLost,
+    grainDelta: 0,
+    fameDelta: 0,
+    capturedNode: false,
+  };
+
+  const failure = checkFailureEnding(nextStats);
+  if (failure) {
+    const snapshot = buildSnapshot(
+      prev,
+      failure,
+      prev.turn,
+      nextStats,
+      prev.factions,
+      prev.advisors,
+      prev.highlights
+    );
+    return {
+      ...prev,
+      screen: 'gameover',
+      mapNodes: nextNodes,
+      stats: nextStats,
+      battle: nextBattle,
+      snapshot,
+    };
+  }
+
+  const barracksCount = countOwnedBarracks(nextNodes, prev.kingdom);
+  const syncedGarrison = syncGarrisonWithArmy(
+    prev.garrisonTokens,
+    prev.totalGarrisonPool,
+    prev.defenseLanes,
+    prev.stats.army,
+    nextStats.army,
+    barracksCount,
+    barracksCount
+  );
   return {
     ...prev,
+    mapNodes: nextNodes,
     stats: nextStats,
-    battle: null,
+    battle: nextBattle,
+    garrisonTokens: syncedGarrison.garrisonTokens,
+    totalGarrisonPool: syncedGarrison.totalGarrisonPool,
+    defenseLanes: syncedGarrison.defenseLanes,
   };
+}
+
+export function closeBattle(prev: GameState): GameState {
+  if (!prev.battle) return prev;
+  // If called directly while battle is still ongoing, apply retreat attrition before closing
+  if (prev.battle.result === 'ongoing') {
+    const retreated = retreatBattle(prev);
+    return { ...retreated, battle: null };
+  }
+  return { ...prev, battle: null };
 }
 
 export function endSeason(
@@ -901,6 +1228,7 @@ export function endSeason(
 
   // 1. Resolve 3-lane city defense!
   let heldLanes = 0;
+  let heldThreat = 0;
   let breachedLanes = 0;
   let breachedGap = 0;
   const resolvedLanes = prev.defenseLanes.map((lane) => {
@@ -909,6 +1237,7 @@ export function endSeason(
     }
     if (lane.defenders >= lane.threat) {
       heldLanes += 1;
+      heldThreat += lane.threat;
       return { ...lane, lastResult: 'held' as const };
     }
     breachedLanes += 1;
@@ -916,21 +1245,75 @@ export function endSeason(
     return { ...lane, lastResult: 'breached' as const };
   });
 
+  // Defending behind city walls mitigates troop losses (held gates ~50% less, breached gaps ~40% less, Pass cuts 1 more)
+  const prevPassCount = prev.mapNodes.filter(
+    (n) => n.owner === prev.kingdom && n.type === 'pass'
+  ).length;
+  const heldLoss = heldThreat > 0 ? Math.max(1, heldThreat - Math.min(1, prevPassCount)) : 0;
+  const breachedLoss = breachedGap * 3;
+  const defenseArmyLoss = heldLoss + breachedLoss;
+  if (defenseArmyLoss > 0) {
+    deltas.army = (deltas.army ?? 0) - defenseArmyLoss;
+  }
+  const breachedGrainLoss = breachedGap > 0 ? breachedGap * 4 : 0;
+  const breachedPeopleLoss = breachedGap > 0 ? breachedGap * 3 : 0;
+  const heldFameGain = breachedGap <= 0 && heldLanes >= 2 ? 2 : 0;
   if (breachedGap > 0) {
-    deltas.grain = (deltas.grain ?? 0) - breachedGap * 3;
-    deltas.army = (deltas.army ?? 0) - breachedGap * 2;
-    deltas.people = (deltas.people ?? 0) - breachedGap * 2;
-  } else if (heldLanes >= 2) {
-    deltas.fame = (deltas.fame ?? 0) + 2;
+    deltas.grain = (deltas.grain ?? 0) - breachedGrainLoss;
+    deltas.people = (deltas.people ?? 0) - breachedPeopleLoss;
+  } else if (heldFameGain > 0) {
+    deltas.fame = (deltas.fame ?? 0) + heldFameGain;
+  }
+
+  // Mutual defense attrition: holding gates weakens the marching enemy city's garrison
+  let nextMapNodes = prev.mapNodes;
+  let enemyGarrisonLost = 0;
+  let enemyMarchFromName: { zh: string; en: string } | null = null;
+  if (prev.enemyMarchFrom) {
+    const attackerNode = getNodeById(nextMapNodes, prev.enemyMarchFrom);
+    enemyMarchFromName = attackerNode.name;
+    if (heldLanes > 0 && attackerNode.owner !== prev.kingdom && attackerNode.garrison > 1) {
+      enemyGarrisonLost = 1;
+      nextMapNodes = nextMapNodes.map((n) =>
+        n.id === attackerNode.id ? { ...n, garrison: Math.max(1, n.garrison - 1) } : n
+      );
+    }
+  }
+
+  // Active enemy counter-attack: heavy breaches allow rivals to recapture an outer city!
+  let lostCityName: { zh: string; en: string } | null = null;
+  if (breachedGap >= 3 && prev.enemyMarchFrom && prev.enemyMarchTo) {
+    const targetNode = getNodeById(nextMapNodes, prev.enemyMarchTo);
+    const attackerNode = getNodeById(nextMapNodes, prev.enemyMarchFrom);
+    if (
+      targetNode.owner === prev.kingdom &&
+      !targetNode.isCapital &&
+      attackerNode.owner !== prev.kingdom
+    ) {
+      lostCityName = targetNode.name;
+      nextMapNodes = nextMapNodes.map((n) =>
+        n.id === targetNode.id ? { ...n, owner: attackerNode.owner, garrison: 2 } : n
+      );
+    }
+  }
+
+  // Every Winter, rival warlords reinforce border garrisons (up to 4)
+  if (prev.turn % 4 === 0) {
+    nextMapNodes = nextMapNodes.map((n) =>
+      n.owner !== prev.kingdom && n.garrison < 4 ? { ...n, garrison: n.garrison + 1 } : n
+    );
   }
 
   // 2. Map Territory supply income
-  const income = getMapIncome(prev.mapNodes, prev.kingdom);
+  const income = getMapIncome(nextMapNodes, prev.kingdom);
   if (income.grain > 0) deltas.grain = (deltas.grain ?? 0) + income.grain;
   if (income.army > 0) deltas.army = (deltas.army ?? 0) + income.army;
   if (income.fame > 0) deltas.fame = (deltas.fame ?? 0) + income.fame;
 
-  // 3. Seasonal attrition & hostile raids
+  // 3. Army grain upkeep (cavalry consumes 2x grain) & seasonal attrition / hostile raids
+  const armyUpkeep = getArmyGrainUpkeep(prev.stats.army, prev.armyType);
+  deltas.grain = (deltas.grain ?? 0) - armyUpkeep;
+
   const pressure = getSeasonalPressure(prev.turn, prev.factions, prev.advisorId, prev.kingdom);
   for (const key of STAT_KEYS) {
     const pDelta = pressure.deltas[key] ?? 0;
@@ -943,6 +1326,14 @@ export function endSeason(
   }
 
   const winterDrain = pressure.winterHit ? (pressure.deltas.grain ?? 0) : 0;
+  const cavTagZh = prev.armyType === 'cavalry' ? '(骑×2)' : '';
+  const cavTagEn = prev.armyType === 'cavalry' ? '(Cav×2)' : '';
+  const lostZh = lostCityName ? ` · ${lostCityName.zh}失守!` : '';
+  const lostEn = lostCityName ? ` · Lost ${lostCityName.en}!` : '';
+  const defLossZh = defenseArmyLoss > 0 ? ` 折兵-${defenseArmyLoss}(墙减)` : '';
+  const defLossEn = defenseArmyLoss > 0 ? ` -${defenseArmyLoss}A(wall)` : '';
+  const winterZh = winterDrain < 0 ? ` 冬荒${winterDrain}粮` : '';
+  const winterEn = winterDrain < 0 ? ` Winter${winterDrain}G` : '';
   const resolution: SeasonResolution = {
     turn: prev.turn,
     heldLanes,
@@ -950,16 +1341,28 @@ export function endSeason(
     incomeGrain: income.grain,
     incomeArmy: income.army,
     incomeFame: income.fame,
+    armyUpkeep,
     winterDrain,
+    lanes: resolvedLanes,
+    armyType: prev.armyType,
+    defenseArmyLoss,
+    enemyGarrisonLost,
+    enemyMarchFromName,
+    lostCityName,
+    breachedGrainLoss,
+    breachedPeopleLoss,
+    heldFameGain,
+    passMitigated: heldThreat > 0 && prevPassCount >= 1,
+    totalDeltas: { ...deltas },
     summary: {
       zh:
         breachedLanes > 0
-          ? `守住${heldLanes}门，破城${breachedLanes}处 · 辖地补给+${income.grain}粮/+${income.army}兵`
-          : `全线守稳(${heldLanes}门) · 辖地补给+${income.grain}粮/+${income.army}兵`,
+          ? `守住${heldLanes}门，破城${breachedLanes}处${lostZh}${defLossZh} · 补+${income.grain}粮 军耗-${armyUpkeep}粮${cavTagZh}${winterZh}`
+          : `全线守稳(${heldLanes}门)${defLossZh} · 补+${income.grain}粮 军耗-${armyUpkeep}粮${cavTagZh}${winterZh}`,
       en:
         breachedLanes > 0
-          ? `Held ${heldLanes}, ${breachedLanes} breached · Income +${income.grain}G/+${income.army}A`
-          : `All ${heldLanes} gates held · Income +${income.grain}G/+${income.army}A`,
+          ? `Held ${heldLanes}, ${breachedLanes} breached${lostEn}${defLossEn} · +${income.grain}G -${armyUpkeep}G${cavTagEn}${winterEn}`
+          : `All ${heldLanes} gates held${defLossEn} · +${income.grain}G -${armyUpkeep}G${cavTagEn}${winterEn}`,
     },
   };
 
@@ -1036,18 +1439,19 @@ export function endSeason(
     rng
   );
 
-  const barracksOwned = prev.mapNodes.filter(
+  const barracksOwned = nextMapNodes.filter(
     (n) => n.owner === prev.kingdom && n.type === 'barracks'
   ).length;
   const nextPool = computeGarrisonPool(nextStats.army, barracksOwned);
   const nextDefense = generateDefenseWave(nextTurn, prev.kingdom, prev.factions, income.passCount, rng);
-  const march = pickEnemyMarch(prev.mapNodes, prev.kingdom, nextTurn, rng);
+  const march = pickEnemyMarch(nextMapNodes, prev.kingdom, nextTurn, rng);
 
   return {
     state: {
       ...prev,
       turn: nextTurn,
       stats: nextStats,
+      mapNodes: nextMapNodes,
       ap: MAX_AP_PER_SEASON,
       edictResolvedThisTurn: false,
       edictOpen: false,
@@ -1225,12 +1629,26 @@ export function applyDiplomacy(
     };
   }
 
+  const barracksCount = countOwnedBarracks(prev.mapNodes, prev.kingdom);
+  const syncedGarrison = syncGarrisonWithArmy(
+    prev.garrisonTokens,
+    prev.totalGarrisonPool,
+    prev.defenseLanes,
+    prev.stats.army,
+    nextStats.army,
+    barracksCount,
+    barracksCount
+  );
+
   return {
     state: {
       ...prev,
       stats: nextStats,
       factions: nextFactions,
       diplomacyCooldown: cooldown,
+      garrisonTokens: syncedGarrison.garrisonTokens,
+      totalGarrisonPool: syncedGarrison.totalGarrisonPool,
+      defenseLanes: syncedGarrison.defenseLanes,
     },
     deltas,
     ended: false,
