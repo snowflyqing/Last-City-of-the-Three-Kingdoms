@@ -5,6 +5,7 @@ import {
   applyChoice,
   applyDiplomacy,
   assignGarrisonToken,
+  BATTLE_WIN_FAME,
   canUseThirdChoice,
   checkFailureEnding,
   closeBattle,
@@ -13,24 +14,31 @@ import {
   DIPLOMACY_COOLDOWN_TURNS,
   endSeason,
   getArmyGrainUpkeep,
+  getCardById,
   getDiplomacyCooldown,
   getEraMultiplier,
   getNextCard,
   getSeasonalPressure,
+  HERMIT_BALANCED_TURNS,
   launchBattleOnNode,
+  launchDefenseBattleOnLane,
+  MARCH_COOLDOWN_TURNS,
+  MARCH_UNLOCK_TURN,
   MAX_AP_PER_SEASON,
   MAX_TURNS,
   playBattleRoundAction,
   resolveVictoryEnding,
   retreatBattle,
   setArmyType,
+  setDefenseLaneFormation,
   STREAK_THRESHOLD,
   unassignGarrisonToken,
+  upgradeCityWall,
   useBattleStratagem,
   useStratagem,
 } from './engine';
-import { getCounterOutcome, isTimingSweetSpot, resolveBattleRound } from './battle';
-import { countOwnedNodes, DOMINATION_THRESHOLD, getAttackableNodes, getMapIncome } from './map';
+import { createBattleState, getCounterOutcome, isTimingSweetSpot, resolveBattleRound } from './battle';
+import { countOwnedNodes, DOMINATION_THRESHOLD, generateDefenseWave, getAttackableNodes, getMapIncome } from './map';
 import { FINAL_CRISIS_IDS, HOOK_CARD_ID } from './cards';
 import { KINGDOM_DEFS } from './catalog';
 import { formatTurnDate } from './i18n';
@@ -72,7 +80,9 @@ test('starts as a true underdog: 2 vs 7 cities, threat exceeds tokens, stronger 
     assert.ok(totalThreat > state.garrisonTokens, `Threat ${totalThreat} should exceed tokens ${state.garrisonTokens}`);
 
     const target = getAttackableNodes(state.mapNodes, k)[0];
-    const launched = launchBattleOnNode(state, target.id, () => 0.1);
+    // Offensive marches unlock on MARCH_UNLOCK_TURN
+    assert.equal(launchBattleOnNode(state, target.id, () => 0.1).started, false);
+    const launched = launchBattleOnNode({ ...state, turn: MARCH_UNLOCK_TURN }, target.id, () => 0.1);
     assert.ok(
       launched.state.battle!.enemyMaxHp > launched.state.battle!.playerMaxHp,
       `Enemy HP ${launched.state.battle!.enemyMaxHp} should outweigh player HP ${launched.state.battle!.playerMaxHp}`
@@ -128,7 +138,7 @@ test('AP actions chain: scout reveals enemy lanes & battle intent, drill grants 
 
   const targets = getAttackableNodes(afterDrill.state.mapNodes, 'wu');
   assert.ok(targets.length >= 1);
-  const launched = launchBattleOnNode(afterDrill.state, targets[0].id, () => 0.1);
+  const launched = launchBattleOnNode({ ...afterDrill.state, turn: MARCH_UNLOCK_TURN }, targets[0].id, () => 0.1);
   assert.equal(launched.started, true);
   assert.equal(launched.state.ap, 0);
   assert.equal(launched.state.battle?.scoutRevealed, true);
@@ -142,18 +152,21 @@ test('battle counter triangle, timing sweet spot, capture, and domination victor
   assert.equal(isTimingSweetSpot(0.75), true);
   assert.equal(isTimingSweetSpot(0.15), false);
 
-  let state = createInitialGameState('playing', 'tactician', 'wei', () => 0.1);
+  let state = { ...createInitialGameState('playing', 'tactician', 'wei', () => 0.1), turn: MARCH_UNLOCK_TURN };
   const target = getAttackableNodes(state.mapNodes, 'wei')[0];
   state = launchBattleOnNode(state, target.id, () => 0.1).state;
   const startOwned = countOwnedNodes(state.mapNodes, 'wei');
 
-  // Force low enemy HP to confirm clean capture
+  // Force low enemy HP to confirm clean capture & march cooldown & fame +3
   state = { ...state, battle: { ...state.battle!, enemyHp: 12, enemyIntent: 'infantry' } };
   const won = playBattleRoundAction(state, 'fire', true, () => 0.1);
   assert.equal(won.capturedNode, true);
   assert.equal(countOwnedNodes(won.state.mapNodes, 'wei'), startOwned + 1);
+  assert.equal(won.state.marchCooldown, MARCH_COOLDOWN_TURNS);
+  assert.equal(won.state.battle?.fameDelta, BATTLE_WIN_FAME);
+  assert.equal(BATTLE_WIN_FAME, 3);
 
-  // Capturing 7th territory triggers unification victory immediately
+  // Capturing 7th territory triggers victory_unify immediately
   const almostDom = {
     ...state,
     mapNodes: state.mapNodes.map((n, i) => ({
@@ -169,7 +182,7 @@ test('battle counter triangle, timing sweet spot, capture, and domination victor
   };
   const unified = playBattleRoundAction(domState, 'fire', true, () => 0.1);
   assert.equal(unified.ended, true);
-  assert.equal(unified.endingId, 'victory_three_kingdoms');
+  assert.equal(unified.endingId, 'victory_unify');
 });
 
 test('map supply income and Wei/Shu/Wu doctrines work correctly', () => {
@@ -209,14 +222,21 @@ test('stratagems, era pressure, boundaries, and victory resolution remain solid'
   for (let i = 0; i < FINAL_CRISIS_IDS.length; i++) {
     assert.equal(getNextCard(start + i, [], [], [], () => 0.5).id, FINAL_CRISIS_IDS[i]);
   }
-  assert.equal(resolveVictoryEnding({ wei: 0, shu: 1, wu: -1 }, ['empty_fort']), 'victory_hermit');
+  // Default clear yields Three Kingdoms; Hermit requires >=0 all factions, 1+ tactic, AND 32 balanced turns or peace chains
+  assert.equal(resolveVictoryEnding({ wei: 0, shu: 1, wu: -1 }, ['empty_fort'], 40, []), 'victory_three_kingdoms');
+  assert.equal(resolveVictoryEnding({ wei: 0, shu: 1, wu: 0 }, ['empty_fort'], 10, []), 'victory_three_kingdoms');
+  assert.equal(resolveVictoryEnding({ wei: 0, shu: 1, wu: 0 }, ['empty_fort'], HERMIT_BALANCED_TURNS, []), 'victory_hermit');
+  assert.equal(
+    resolveVictoryEnding({ wei: 0, shu: 0, wu: 0 }, ['empty_fort'], 5, ['doctor_done', 'jingzhou_settled']),
+    'victory_hermit'
+  );
 
   let streakState = createInitialGameState('playing', 'tactician', 'wei', () => 0.25);
   streakState = { ...streakState, streak: STREAK_THRESHOLD - 1 };
   const sStep = applyChoice(streakState, 'third', () => 0.25);
   assert.ok(sStep.stratagemGranted !== null);
   assert.equal(formatTurnDate(48, 'en'), '219 AD · Winter');
-  assert.equal(ALL_ENDINGS.length, 10);
+  assert.equal(ALL_ENDINGS.length, 11);
 });
 
 test('garrison tokens and seasonal grain upkeep scale directly with army size', () => {
@@ -285,8 +305,9 @@ test('mutual battle casualties drain both armies heavily and drafting reduces pe
   assert.equal(wuDraft.state.stats.people, wuElder.stats.people - 4);
 
   // Winning a battle inflicts heavy player loss (12..20) and leaves captured city at garrison 1
-  const target = getAttackableNodes(wei.mapNodes, 'wei')[0];
-  let bState = launchBattleOnNode(wei, target.id, () => 0.1).state;
+  const readyWei = { ...wei, turn: MARCH_UNLOCK_TURN };
+  const target = getAttackableNodes(readyWei.mapNodes, 'wei')[0];
+  let bState = launchBattleOnNode(readyWei, target.id, () => 0.1).state;
   bState = {
     ...bState,
     battle: { ...bState.battle!, playerHp: 20, enemyHp: 12, enemyIntent: 'infantry' as const },
@@ -297,7 +318,7 @@ test('mutual battle casualties drain both armies heavily and drafting reduces pe
   assert.equal(winRes.state.mapNodes.find((n) => n.id === target.id)?.garrison, 1);
 
   // Losing after heavy damage hurts our army (-20) AND weakens the enemy city garrison
-  let lState = launchBattleOnNode(wei, target.id, () => 0.1).state;
+  let lState = launchBattleOnNode(readyWei, target.id, () => 0.1).state;
   const enemyBefore = lState.mapNodes.find((n) => n.id === target.id)!.garrison;
   lState = {
     ...lState,
@@ -344,9 +365,11 @@ test('cavalry consumes 2x grain, active offense allows skills, passive defense l
   assert.ok(cavEnd.resolution.summary.zh.includes('骑×2'));
 
   // 2. Active offense: cavalry gets +10 max HP & +25% damage, and stratagem skills work
-  const target = getAttackableNodes(base.mapNodes, 'wei')[0];
-  const infBattle = launchBattleOnNode(base, target.id, () => 0.1, false).state;
-  const cavBattle = launchBattleOnNode(cavState, target.id, () => 0.1, false).state;
+  const readyBase = { ...base, turn: MARCH_UNLOCK_TURN };
+  const readyCav = { ...cavState, turn: MARCH_UNLOCK_TURN };
+  const target = getAttackableNodes(readyBase.mapNodes, 'wei')[0];
+  const infBattle = launchBattleOnNode(readyBase, target.id, () => 0.1, false).state;
+  const cavBattle = launchBattleOnNode(readyCav, target.id, () => 0.1, false).state;
   assert.equal(cavBattle.battle!.playerMaxHp, infBattle.battle!.playerMaxHp + 10);
 
   const infRound = resolveBattleRound({ ...infBattle.battle!, enemyIntent: 'infantry' }, 'fire', false, () => 0.1);
@@ -381,7 +404,7 @@ test('cavalry consumes 2x grain, active offense allows skills, passive defense l
   assert.equal(defLoseRes.state.battle?.result, 'lost');
   assert.equal(defLoseRes.state.battle?.armyLost, 12); // 20 * 0.6 = 12 (wall mitigated!)
 
-  // 4. End-season wall mitigation: held wave loses 1/threat (instead of 2), breached gap loses 3/gap (instead of 5)
+  // 4. End-season wall mitigation: held wave loses 1/threat, breached gap penalty halved (~1.5/gap vs 3)
   const totalThreat = base.defenseLanes.reduce((s, l) => s + l.threat, 0);
   const heldState = {
     ...base,
@@ -389,7 +412,7 @@ test('cavalry consumes 2x grain, active offense allows skills, passive defense l
     mapNodes: base.mapNodes.map((n) => (n.type === 'pass' ? { ...n, owner: 'shu' as const } : n)),
   };
   const heldRes = endSeason(heldState, () => 0.1);
-  assert.equal(heldRes.deltas.army, -(totalThreat)); // 1 per threat, NOT 2!
+  assert.equal(heldRes.deltas.army, -(totalThreat));
   assert.ok(heldRes.resolution.summary.zh.includes('墙减'));
 
   const breachState = {
@@ -398,11 +421,11 @@ test('cavalry consumes 2x grain, active offense allows skills, passive defense l
     mapNodes: base.mapNodes.map((n) => (n.type === 'pass' ? { ...n, owner: 'shu' as const } : n)),
   };
   const breachRes = endSeason(breachState, () => 0.1);
-  assert.equal(breachRes.deltas.army, -(totalThreat * 3)); // 3 per breached gap, NOT 5!
+  assert.equal(breachRes.deltas.army, -Math.round(totalThreat * 1.5));
 });
 
 test('both attack (win/loss/retreat/gameover) and defense produce complete settlement reports', () => {
-  const wei = createInitialGameState('playing', 'tactician', 'wei', () => 0.1);
+  const wei = { ...createInitialGameState('playing', 'tactician', 'wei', () => 0.1), turn: MARCH_UNLOCK_TURN };
   const target = getAttackableNodes(wei.mapNodes, 'wei')[0];
 
   // Retreat produces a settlement state first before closeBattle clears it
@@ -430,10 +453,11 @@ test('both attack (win/loss/retreat/gameover) and defense produce complete settl
   const domState = { ...almostWin, battle: { ...almostWin.battle!, targetNodeId: nextTarget.id } };
   const unified = playBattleRoundAction(domState, 'fire', true, () => 0.1);
   assert.equal(unified.ended, true);
+  assert.equal(unified.endingId, 'victory_unify');
   assert.equal(unified.state.battle?.result, 'won');
   assert.equal(unified.state.battle?.capturedNode, true);
   assert.equal(unified.state.battle?.grainDelta, 6);
-  assert.equal(unified.state.battle?.fameDelta, 7);
+  assert.equal(unified.state.battle?.fameDelta, BATTLE_WIN_FAME);
 
   // End-season defense resolution contains rich 3-lane & mutual casualty breakdown
   const defRes = endSeason(wei, () => 0.1);
@@ -446,47 +470,113 @@ test('both attack (win/loss/retreat/gameover) and defense produce complete settl
 });
 
 
-test('both attack (win/loss/retreat/gameover) and defense produce complete settlement reports', () => {
-  const wei = createInitialGameState('playing', 'tactician', 'wei', () => 0.1);
-  const target = getAttackableNodes(wei.mapNodes, 'wei')[0];
+test('cavalry upkeep lock prevents toggle-dodge, drill toast matches upkeep, and gate formations & passive defense battles work', () => {
+  const base = { ...createInitialGameState('playing', 'tactician', 'wei', () => 0.1), turn: MARCH_UNLOCK_TURN };
+  const target = getAttackableNodes(base.mapNodes, 'wei')[0];
 
-  // Retreat produces a settlement state first before closeBattle clears it
-  const started = launchBattleOnNode(wei, target.id, () => 0.1).state;
-  const damaged = {
-    ...started,
-    battle: { ...started.battle!, enemyHp: Math.round(started.battle!.enemyMaxHp * 0.4) },
+  // 1. Toggle to cavalry, launch attack (sets cavalryUsedThisTurn), toggle back to infantry -> STILL billed 2x!
+  let cavMarch = setArmyType(base, 'cavalry');
+  cavMarch = launchBattleOnNode(cavMarch, target.id, () => 0.1).state;
+  assert.equal(cavMarch.cavalryUsedThisTurn, true);
+  const toggledBack = setArmyType(closeBattle(cavMarch), 'infantry');
+  const infUpkeep = getArmyGrainUpkeep(toggledBack.stats.army, 'infantry');
+  const lockedEnd = endSeason(toggledBack, () => 0.1);
+  assert.equal(lockedEnd.resolution.armyUpkeep, infUpkeep * 2);
+  assert.equal(lockedEnd.resolution.armyType, 'cavalry');
+  assert.equal(lockedEnd.state.cavalryUsedThisTurn, false); // resets for next season!
+
+  // 2. Drill toast reports doubled cavalry upkeep accurately
+  const cavDraft = applyApAction(setArmyType(base, 'cavalry'), 'drill');
+  const expectedCavUpkeep = getArmyGrainUpkeep(cavDraft.state.stats.army, 'cavalry');
+  assert.ok(cavDraft.toastZh.includes(`-${expectedCavUpkeep}粮/季`), `Expected -${expectedCavUpkeep} in ${cavDraft.toastZh}`);
+
+  // 3. Gate formation countering reduces effective threat by 1 in endSeason
+  const activeLane = base.defenseLanes.find((l) => l.threat > 0)!;
+  const counterForm =
+    activeLane.unitType === 'infantry'
+      ? 'fire'
+      : activeLane.unitType === 'cavalry'
+        ? 'ambush'
+        : 'fortify';
+  let formed = setDefenseLaneFormation(base, activeLane.id, counterForm);
+  formed = {
+    ...formed,
+    defenseLanes: formed.defenseLanes.map((l) =>
+      l.id === activeLane.id ? { ...l, defenders: Math.max(0, activeLane.threat - 1) } : l
+    ),
   };
-  const retreated = retreatBattle(damaged);
-  assert.equal(retreated.battle?.result, 'retreated');
-  assert.ok((retreated.battle?.armyLost ?? 0) >= 6);
-  assert.ok((retreated.battle?.enemyGarrisonLost ?? 0) >= 1);
-  assert.equal(closeBattle(retreated).battle, null);
+  const formEnd = endSeason(formed, () => 0.1);
+  const resolvedActive = formEnd.resolution.lanes!.find((l) => l.id === activeLane.id)!;
+  assert.equal(resolvedActive.countered, true);
+  assert.equal(resolvedActive.lastResult, 'held');
 
-  // Game-ending battle keeps battle settlement object so UI displays it before GameOverModal
-  const almostWin = {
-    ...started,
-    mapNodes: wei.mapNodes.map((n, i) => ({
-      ...n,
-      owner: (i < DOMINATION_THRESHOLD - 1 ? 'wei' : n.id === target.id ? 'shu' : 'wu') as 'wei' | 'shu' | 'wu',
-    })),
-    battle: { ...started.battle!, enemyHp: 8, enemyIntent: 'infantry' as const },
-  };
-  const nextTarget = getAttackableNodes(almostWin.mapNodes, 'wei')[0];
-  const domState = { ...almostWin, battle: { ...almostWin.battle!, targetNodeId: nextTarget.id } };
-  const unified = playBattleRoundAction(domState, 'fire', true, () => 0.1);
-  assert.equal(unified.ended, true);
-  assert.equal(unified.state.battle?.result, 'won');
-  assert.equal(unified.state.battle?.capturedNode, true);
-  assert.equal(unified.state.battle?.grainDelta, 6);
-  assert.equal(unified.state.battle?.fameDelta, 7);
+  // 4. Interactive 0-AP passive gate defense battle locks skills & Charge, lowers threat by 1 on win
+  const defLaunch = launchDefenseBattleOnLane(base, activeLane.id, () => 0.1);
+  assert.equal(defLaunch.started, true);
+  assert.equal(defLaunch.state.ap, base.ap); // 0 AP!
+  assert.equal(defLaunch.state.battle!.isDefensiveSiege, true);
+  assert.equal(defLaunch.state.battle!.defenseLaneId, activeLane.id);
+  // Cannot trigger a second gate defense in the same season
+  assert.equal(launchDefenseBattleOnLane(defLaunch.state, activeLane.id, () => 0.1).started, false);
+  // Skills locked in passive gate defense
+  assert.equal(useBattleStratagem(defLaunch.state, 0).usedId, null);
 
-  // End-season defense resolution contains rich 3-lane & mutual casualty breakdown
-  const defRes = endSeason(wei, () => 0.1);
-  assert.equal(defRes.resolution.lanes?.length, 3);
-  assert.equal(defRes.resolution.armyType, 'infantry');
-  assert.ok((defRes.resolution.defenseArmyLoss ?? 0) > 0);
-  assert.ok((defRes.resolution.breachedGrainLoss ?? 0) > 0);
-  assert.ok((defRes.resolution.breachedPeopleLoss ?? 0) > 0);
-  assert.ok(defRes.resolution.totalDeltas !== undefined);
+  const threatBefore = activeLane.threat;
+  const winGate = playBattleRoundAction(
+    {
+      ...defLaunch.state,
+      battle: { ...defLaunch.state.battle!, enemyHp: 10, enemyIntent: 'infantry' as const },
+    },
+    'fire',
+    true,
+    () => 0.1
+  );
+  assert.equal(winGate.state.battle?.result, 'won');
+  const threatAfter = winGate.state.defenseLanes.find((l) => l.id === activeLane.id)!.threat;
+  assert.equal(threatAfter, Math.max(0, threatBefore - 1));
 });
 
+test('playtest fixes: crisis_final_1 spring date, capped late defense, wall upgrade, low-army penalty, final boss phase 2, and early Liu Bei chain', () => {
+  // 1. Turn 45 is Spring 219 AD and crisis_final_1 matches it in zh/en
+  assert.equal(formatTurnDate(45, 'en'), '219 AD · Spring');
+  const crisis1 = getCardById('crisis_final_1');
+  assert.ok(crisis1.text.zh.includes('二百一十九年春'));
+  assert.ok(crisis1.text.en.includes('Spring 219 AD'));
+
+  // 2. Late-game defense total threat is strictly capped at totalPool + 1
+  for (const pool of [2, 3, 4, 5]) {
+    const wave = generateDefenseWave(36, 'wei', { wei: 0, shu: -2, wu: -2 }, 0, () => 0.9, pool, 0);
+    const sum = wave.reduce((s, l) => s + l.threat, 0);
+    assert.ok(sum <= Math.max(4, pool + 1), `Late wave threat ${sum} exceeded cap ${Math.max(4, pool + 1)}`);
+  }
+
+  // 3. Wall upgrade raises wallLevel, deducts grain & AP, and Lv 2 lowers gate threat
+  let st = createInitialGameState('playing', 'tactician', 'wei', () => 0.1);
+  const w1 = upgradeCityWall(st);
+  assert.equal(w1.upgraded, true);
+  assert.equal(w1.state.wallLevel, 1);
+  const w2 = upgradeCityWall(w1.state);
+  assert.equal(w2.upgraded, true);
+  assert.equal(w2.state.wallLevel, 2);
+
+  // 4. Low army weakens player HP & damage on active offense
+  const node = st.mapNodes.find((n) => n.id === 'jingzhou')!;
+  const strongB = createBattleState(node, 60, true, false, 12, () => 0.1, 'infantry', false);
+  const weakB = createBattleState(node, 30, true, false, 12, () => 0.1, 'infantry', false);
+  assert.ok(weakB.playerMaxHp < strongB.playerMaxHp);
+  const strongR = resolveBattleRound({ ...strongB, enemyIntent: 'infantry' }, 'fire', false, () => 0.1, 60);
+  const weakR = resolveBattleRound({ ...weakB, enemyIntent: 'infantry' }, 'fire', false, () => 0.1, 30);
+  assert.ok(weakR.logs[0].enemyDmg < strongR.logs[0].enemyDmg);
+
+  // 5. Final unification boss triggers Phase 2 reinforcement once crossing 50% HP
+  const boss = createBattleState(node, 70, true, false, 20, () => 0.1, 'cavalry', true);
+  assert.equal(boss.isFinalBoss, true);
+  const prePhase = { ...boss, enemyHp: Math.round(boss.enemyMaxHp * 0.55), enemyIntent: 'infantry' as const };
+  const afterPhase = resolveBattleRound(prePhase, 'fire', true, () => 0.1, 70);
+  assert.equal(afterPhase.bossPhaseTriggered, true);
+
+  // 6. Guaranteed early Liu Bei loan card by turn 3 and historical cards in their year window
+  assert.equal(getNextCard(3, [], [HOOK_CARD_ID], [HOOK_CARD_ID], () => 0.5).id, 'chain_liu_loan');
+  assert.equal(getNextCard(6, ['liu_lent_once'], [HOOK_CARD_ID, 'chain_liu_loan', 'chain_liu_jingzhou'], [], () => 0.5).id, 'hist_208_chibi');
+  assert.equal(getNextCard(42, [], [], [], () => 0.5).id, 'hist_219_hanzhong');
+});

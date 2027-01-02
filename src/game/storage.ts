@@ -5,6 +5,24 @@ const STORAGE_KEY = 'last_city_three_kingdoms_v1';
 
 const VALID_ENDING_IDS = new Set<EndingId>(ALL_ENDINGS.map((e) => e.id));
 
+let memorySave: SaveData | null = null;
+
+function cloneSave(data: SaveData): SaveData {
+  return {
+    ...data,
+    unlockedEndings: [...data.unlockedEndings],
+  };
+}
+
+function getStorage(): Storage | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    return window.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function getDefaultSave(): SaveData {
   return {
     bestTurns: 0,
@@ -14,19 +32,20 @@ export function getDefaultSave(): SaveData {
 }
 
 export function loadSave(): SaveData {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return getDefaultSave();
+  const storage = getStorage();
+  if (!storage) {
+    return memorySave ? cloneSave(memorySave) : getDefaultSave();
   }
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return getDefaultSave();
+    const raw = storage.getItem(STORAGE_KEY);
+    if (!raw) return memorySave ? cloneSave(memorySave) : getDefaultSave();
     const parsed = JSON.parse(raw) as Partial<SaveData>;
     const unlocked = Array.isArray(parsed.unlockedEndings)
       ? parsed.unlockedEndings.filter((id): id is EndingId =>
           VALID_ENDING_IDS.has(id as EndingId)
         )
       : [];
-    return {
+    const loaded: SaveData = {
       bestTurns:
         typeof parsed.bestTurns === 'number' && Number.isFinite(parsed.bestTurns)
           ? Math.max(0, Math.min(48, Math.floor(parsed.bestTurns)))
@@ -51,15 +70,19 @@ export function loadSave(): SaveData {
           ? parsed.preferredKingdom
           : undefined,
     };
+    memorySave = cloneSave(loaded);
+    return loaded;
   } catch {
-    return getDefaultSave();
+    return memorySave ? cloneSave(memorySave) : getDefaultSave();
   }
 }
 
 export function persistSave(data: SaveData): void {
-  if (typeof window === 'undefined' || !window.localStorage) return;
+  memorySave = cloneSave(data);
+  const storage = getStorage();
+  if (!storage) return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    storage.setItem(STORAGE_KEY, JSON.stringify(data));
   } catch {
     // Ignore storage quota or private browsing errors
   }

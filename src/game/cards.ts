@@ -1238,7 +1238,316 @@ export const EVENT_CARDS: EventCard[] = [
     },
   },
 
-  // === Final Crisis Wave (Turns 44–47: 差一点成功的终局压迫) ===
+  // === Historical Milestones (208–219 AD) & Late-Game Variety ===
+  {
+    id: 'hist_208_chibi',
+    speaker: { zh: '沿江斥候', en: 'River Scout' },
+    role: { zh: '建安十三年 · 赤壁', en: '208 AD · Red Cliffs' },
+    portrait: 'siege',
+    tag: 'easter_egg',
+    minTurn: 4,
+    maxTurn: 9,
+    weight: 3,
+    text: {
+      zh: '赤壁方向红光映天，北军连环战船焚毁过半！乱局骤变，此城何策？',
+      en: 'Crimson glare lights Red Cliffs as northern chained fleets burn! How does your city react?',
+    },
+    left: {
+      label: { zh: '救抚南来伤卒', en: 'Aid Survivors' },
+      stamp: { zh: '赈', en: 'SHELTER' },
+      outcomeText: { zh: '收留百余溃卒与百姓，耗粮不少却赢得盛名。', en: 'You shelter survivors; grain dips while renown grows.' },
+      effect: {
+        stats: { grain: -8, people: 8, army: 6, fame: 6 },
+        factions: { wei: 1 },
+      },
+    },
+    right: {
+      label: { zh: '借势截收军械', en: 'Salvage Flotsam' },
+      stamp: { zh: '收', en: 'SALVAGE' },
+      outcomeText: { zh: '趁夜捞起大批铁甲箭矢，军备焕然一新。', en: 'Boats haul salvaged iron and arrows ashore before dawn.' },
+      effect: {
+        stats: { army: 10, grain: 4, fame: -6 },
+        factions: { wu: 1, wei: -1 },
+      },
+    },
+  },
+  {
+    id: 'hist_210_zhouyu',
+    speaker: { zh: '江东信使', en: 'Wu Herald' },
+    role: { zh: '建安十五年 · 巴丘', en: '210 AD · Baqiu' },
+    portrait: 'sun_envoy',
+    tag: 'faction',
+    minTurn: 9,
+    maxTurn: 14,
+    weight: 2.8,
+    text: {
+      zh: '江东大都督病逝巴丘，长江防线人心惶惶，吴使来探我城虚实。',
+      en: 'Zhou Yu dies at Baqiu. Unease ripples down the Yangtze as a Wu envoy tests your stance.',
+    },
+    left: {
+      label: { zh: '遣使吊唁', en: 'Send Condolences' },
+      stamp: { zh: '吊', en: 'MOURN' },
+      outcomeText: { zh: '厚礼致哀，东吴感念礼数。', en: 'Proper rites soften eastern tension.' },
+      effect: {
+        stats: { grain: -6, fame: 8 },
+        factions: { wu: 1 },
+      },
+    },
+    right: {
+      label: { zh: '增防南渡', en: 'Fortify South Ferry' },
+      stamp: { zh: '防', en: 'GUARD' },
+      outcomeText: { zh: '严守南岸渡口，稳住军心却令吴使不悦。', en: 'Tight ferries calm guards yet irk the envoy.' },
+      effect: {
+        stats: { army: 8, grain: -4, fame: -4 },
+        factions: { wu: -1 },
+      },
+    },
+  },
+  {
+    id: 'hist_211_tongguan',
+    speaker: { zh: '西陲驿卒', en: 'West Courier' },
+    role: { zh: '建安十六年 · 潼关', en: '211 AD · Tongguan' },
+    portrait: 'general',
+    tag: 'faction',
+    minTurn: 13,
+    maxTurn: 18,
+    weight: 2.8,
+    text: {
+      zh: '关中铁骑鏖战潼关，粮价一日三涨。西商愿拿战马换我城粟米。',
+      en: 'Western cavalry clashes at Tongguan. Caravans rush to trade steeds for your millet.',
+    },
+    left: {
+      label: { zh: '开市易马', en: 'Trade for Steeds' },
+      stamp: { zh: '市', en: 'TRADE' },
+      outcomeText: { zh: '粮仓薄了几分，铁骑添了战力。', en: 'Granaries dip as strong mounts join your yard.' },
+      effect: {
+        stats: { grain: -10, army: 10, people: -4 },
+      },
+    },
+    right: {
+      label: { zh: '闭关平价', en: 'Stabilize Market' },
+      stamp: { zh: '稳', en: 'STEADY' },
+      outcomeText: { zh: '保住百姓口粮，错失良马交易。', en: 'Local grain prices hold calm and fair.' },
+      effect: {
+        stats: { grain: 6, people: 8, army: -4 },
+      },
+    },
+  },
+  {
+    id: 'hist_213_weiduke',
+    speaker: { zh: '许昌诏使', en: 'Imperial Envoy' },
+    role: { zh: '建安十八年 · 魏公', en: '213 AD · Duke of Wei' },
+    portrait: 'edict',
+    tag: 'faction',
+    minTurn: 20,
+    maxTurn: 25,
+    weight: 2.8,
+    text: {
+      zh: '丞相受封魏公、加九锡，各地郡守争相奉表祝贺。你可要随大流？',
+      en: 'Cao Cao is named Duke of Wei. Magistrates race to send praise. Will you join them?',
+    },
+    left: {
+      label: { zh: '奉表称贺', en: 'Send Tribute' },
+      stamp: { zh: '贺', en: 'HONOR' },
+      outcomeText: { zh: '北境压力骤减，士族却暗叹汉室衰微。', en: 'Northern pressure eases; scholars sigh softly.' },
+      effect: {
+        stats: { grain: -6, fame: -6, army: 6 },
+        factions: { wei: 1, shu: -1 },
+      },
+    },
+    right: {
+      label: { zh: '托病未赴', en: 'Feign Illness' },
+      stamp: { zh: '托', en: 'EVADE' },
+      outcomeText: { zh: '守住清议名声，北面目光却愈发冷峻。', en: 'You keep loyalist honor as Wei eyes harden.' },
+      effect: {
+        stats: { fame: 8, people: 6, army: -4 },
+        factions: { wei: -1, shu: 1 },
+      },
+    },
+  },
+  {
+    id: 'hist_214_yizhou',
+    speaker: { zh: '西川行商', en: 'Sichuan Trader' },
+    role: { zh: '建安十九年 · 益州', en: '214 AD · Yi Province' },
+    portrait: 'liu_bei',
+    tag: 'faction',
+    minTurn: 24,
+    maxTurn: 29,
+    weight: 2.8,
+    text: {
+      zh: '刘皇叔已定成都、得天府之国。蜀中商路重开，盐铁锦缎涌入城中。',
+      en: 'Liu Bei secures Chengdu! Western trade reopens with salt, iron, and silk.',
+    },
+    left: {
+      label: { zh: '开放互市', en: 'Open Trade' },
+      stamp: { zh: '通', en: 'TRADE' },
+      outcomeText: { zh: '市井繁华，粮草与民心双丰收。', en: 'Markets thrive, lifting both grain and morale.' },
+      effect: {
+        stats: { grain: 8, people: 6, fame: 4 },
+        factions: { shu: 1 },
+      },
+    },
+    right: {
+      label: { zh: '严查夹带', en: 'Tax & Inspect' },
+      stamp: { zh: '税', en: 'AUDIT' },
+      outcomeText: { zh: '截获一批私铁充实武库，略伤西商情谊。', en: 'Seized iron bolsters guards at a slight diplomatic cost.' },
+      effect: {
+        stats: { army: 8, grain: 4, fame: -4 },
+        factions: { shu: -1 },
+      },
+    },
+  },
+  {
+    id: 'hist_215_hefei',
+    speaker: { zh: '江淮塘报', en: 'Frontier Post' },
+    role: { zh: '建安二十年 · 合肥', en: '215 AD · Hefei' },
+    portrait: 'general',
+    tag: 'faction',
+    minTurn: 28,
+    maxTurn: 33,
+    weight: 2.8,
+    text: {
+      zh: '合肥血战震动天下，八百精骑冲破十万大军！守将请太守整训精锐。',
+      en: 'News of the Hefei clash roars across the land! Captains urge drilling an elite vanguard.',
+    },
+    left: {
+      label: { zh: '效法精兵', en: 'Drill Elite' },
+      stamp: { zh: '练', en: 'DRILL' },
+      outcomeText: { zh: '操演昼夜不息，城防战力大增。', en: 'Intense drills sharpen your garrison edge.' },
+      effect: {
+        stats: { army: 10, grain: -8, people: -4 },
+      },
+    },
+    right: {
+      label: { zh: '修缮城池', en: 'Repair Ramparts' },
+      stamp: { zh: '筑', en: 'WALL' },
+      outcomeText: { zh: '加厚垛口与护城濠，少折锐气稳扎稳打。', en: 'Thicker parapets steady morale with lower cost.' },
+      effect: {
+        stats: { people: 6, army: 4, grain: -6 },
+      },
+    },
+  },
+  {
+    id: 'hist_217_plague_yan',
+    speaker: { zh: '老医官', en: 'Old Physician' },
+    role: { zh: '建安二十二年 · 大疫', en: '217 AD · Great Plague' },
+    portrait: 'doctor',
+    tag: 'easter_egg',
+    minTurn: 34,
+    maxTurn: 39,
+    weight: 2.8,
+    text: {
+      zh: '时疫席卷中原，家家有僵尸之痛，室室有号泣之哀。仓粮告急，如何施救？',
+      en: 'A grim epidemic sweeps the central plains. Granaries run thin—how will you answer?',
+    },
+    left: {
+      label: { zh: '煮粥施药', en: 'Distribute Cure' },
+      stamp: { zh: '救', en: 'SAVE' },
+      outcomeText: { zh: '百姓泣谢太守活命之恩，仓廪缩减一截。', en: 'Mercy saves countless families at grain expense.' },
+      effect: {
+        stats: { grain: -10, people: 12, fame: 6 },
+      },
+    },
+    right: {
+      label: { zh: '严控出入', en: 'Quarantine Gates' },
+      stamp: { zh: '禁', en: 'SEAL' },
+      outcomeText: { zh: '疫情未入内城，只是外坊怨声难平。', en: 'The inner wall stays clear, though resentment lingers.' },
+      effect: {
+        stats: { people: -8, army: 6, grain: 6 },
+      },
+    },
+  },
+  {
+    id: 'hist_219_hanzhong',
+    speaker: { zh: '西境急使', en: 'Western Rider' },
+    role: { zh: '建安二十四年 · 汉中', en: '219 AD · Hanzhong' },
+    portrait: 'siege',
+    tag: 'easter_egg',
+    minTurn: 40,
+    maxTurn: 44,
+    weight: 3,
+    text: {
+      zh: '定军山烽烟未歇，汉中易主！魏蜀主帅争锋，孤城夹在南北通道之间。',
+      en: 'Hanzhong changes hands after Mount Dingjun! Your city sits right between north and south.',
+    },
+    left: {
+      label: { zh: '严守要隘', en: 'Hold the Pass' },
+      stamp: { zh: '守', en: 'HOLD' },
+      outcomeText: { zh: '闭关自保，两边大军皆不敢轻越。', en: 'Firm gates deter both giants from crossing.' },
+      effect: {
+        stats: { army: 8, grain: -6, fame: 4 },
+      },
+    },
+    right: {
+      label: { zh: '互派质子', en: 'Balance Envoys' },
+      stamp: { zh: '和', en: 'PARLEY' },
+      outcomeText: { zh: '两头周旋暂息刀兵，耗去些许名望。', en: 'Delicate parley buys calm at slight renown cost.' },
+      effect: {
+        stats: { grain: 4, fame: -6, people: 6 },
+        factions: { wei: 1, shu: 1 },
+      },
+    },
+  },
+  {
+    id: 'late_grain_convoy',
+    speaker: { zh: '粮台主事', en: 'Supply Clerk' },
+    role: { zh: '岁末盘库', en: 'Late Audit' },
+    portrait: 'merchant',
+    tag: 'routine',
+    minTurn: 26,
+    weight: 1.6,
+    text: {
+      zh: '连年征战，商路断续。有车队冒雪运来陈谷，却索价颇高。',
+      en: 'Years of war choke roads. A snowbound convoy brings millet at a steep price.',
+    },
+    left: {
+      label: { zh: '高价购粮', en: 'Buy Dear Grain' },
+      stamp: { zh: '购', en: 'BUY' },
+      outcomeText: { zh: '仓内稍丰，名望与士卒待遇略降。', en: 'Stores refill while renown dips slightly.' },
+      effect: {
+        stats: { grain: 12, fame: -6, army: -4 },
+      },
+    },
+    right: {
+      label: { zh: '护送返乡', en: 'Hire Escort' },
+      stamp: { zh: '护', en: 'ESCORT' },
+      outcomeText: { zh: '保其安全往返，换来一份薄利与信义。', en: 'Safe escort wins modest millet and trust.' },
+      effect: {
+        stats: { grain: 4, people: 6, fame: 6, army: -6 },
+      },
+    },
+  },
+  {
+    id: 'late_veteran_hall',
+    speaker: { zh: '军中老校', en: 'Old Officer' },
+    role: { zh: '老兵请归', en: 'Tired Veterans' },
+    portrait: 'scholar',
+    tag: 'routine',
+    minTurn: 28,
+    weight: 1.6,
+    text: {
+      zh: '十载戍边，不少老卒头发花白，恳请解甲归田安度晚年。',
+      en: 'After ten winters on the wall, graying veterans ask to return to their farms.',
+    },
+    left: {
+      label: { zh: '厚赏放归', en: 'Retire With Pay' },
+      stamp: { zh: '归', en: 'RELEASE' },
+      outcomeText: { zh: '兵力略减，百姓感佩，秋耕更勤。', en: 'Ranks thin yet grateful hands fill the fields.' },
+      effect: {
+        stats: { army: -8, people: 10, grain: 6 },
+      },
+    },
+    right: {
+      label: { zh: '升职留任', en: 'Promote & Keep' },
+      stamp: { zh: '留', en: 'KEEP' },
+      outcomeText: { zh: '老兵留守城头，粮耗随之增加。', en: 'Veterans remain on post, consuming extra grain.' },
+      effect: {
+        stats: { army: 8, grain: -8, people: -4 },
+      },
+    },
+  },
+
+  // === Final Crisis Wave (Turns 45–48: 差一点成功的终局压迫) ===
   {
     id: 'crisis_final_1',
     speaker: { zh: '北方急递', en: 'Northern Ultimatum' },
@@ -1246,8 +1555,8 @@ export const EVENT_CARDS: EventCard[] = [
     portrait: 'siege',
     tag: 'crisis',
     text: {
-      zh: '公元二百一十九年秋！曹魏大军陈兵北境，限你三日献城纳降！',
-      en: 'Autumn 219 AD! Wei armies mass at the north border, demanding surrender in three days!',
+      zh: '公元二百一十九年春！曹魏大军陈兵北境，限你三日献城纳降！',
+      en: 'Spring 219 AD! Wei armies mass at the north border, demanding surrender in three days!',
     },
     left: {
       label: { zh: '虚与委蛇', en: 'Stall With Tribute' },

@@ -1,6 +1,6 @@
 import React from 'react';
 import { KINGDOM_DEFS } from '../game/catalog';
-import { computeGarrisonPool, getArmyGrainUpkeep, getDangerLevel } from '../game/engine';
+import { computeGarrisonPool, getArmyGrainUpkeep, getDangerLevel, getEffectiveUpkeepType } from '../game/engine';
 import { FACTION_LABELS, MOOD_LABELS, STAT_LABELS, UI_TEXT, formatTurnDate } from '../game/i18n';
 import { ArmyType, EventCard, FactionKey, FactionMood, Locale, StatKey, Stats } from '../game/types';
 import { BookIcon, PauseIcon, RefreshIcon, SoundIcon, StatIcon } from './HudIcons';
@@ -17,6 +17,7 @@ interface TopHudProps {
   maxTurns: number;
   stats: Stats;
   armyType?: ArmyType;
+  cavalryUsedThisTurn?: boolean;
   barracksCount?: number;
   factions: FactionMood;
   upcomingCards: EventCard[];
@@ -47,6 +48,7 @@ export function TopHud({
   maxTurns,
   stats,
   armyType = 'infantry',
+  cavalryUsedThisTurn = false,
   barracksCount = 0,
   factions,
   upcomingCards,
@@ -62,7 +64,8 @@ export function TopHud({
 }: TopHudProps) {
   const t = UI_TEXT[locale];
   const progressPct = Math.min(100, Math.round((turn / maxTurns) * 100));
-  const armyUpkeep = getArmyGrainUpkeep(stats.army, armyType);
+  const effectiveUpkeepType = getEffectiveUpkeepType(armyType, cavalryUsedThisTurn);
+  const armyUpkeep = getArmyGrainUpkeep(stats.army, effectiveUpkeepType);
   const baseTokens = computeGarrisonPool(stats.army, barracksCount);
   const previewChoice =
     previewSide === 'left'
@@ -261,10 +264,10 @@ export function TopHud({
               >
                 {key === 'grain'
                   ? locale === 'zh'
-                    ? armyType === 'cavalry'
+                    ? effectiveUpkeepType === 'cavalry'
                       ? `耗粮-${armyUpkeep}·骑`
                       : `耗粮-${armyUpkeep}/季`
-                    : armyType === 'cavalry'
+                    : effectiveUpkeepType === 'cavalry'
                       ? `-${armyUpkeep}G·C`
                       : `-${armyUpkeep}G/t`
                   : key === 'army'

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { DiplomacyModal } from './components/ActionSheet';
 import { BattleModal } from './components/BattleModal';
 import { CommandDeck } from './components/CommandDeck';
 import { DefenseBoard } from './components/DefenseBoard';
@@ -15,23 +16,29 @@ import { ALL_ENDINGS } from './game/endings';
 import {
   applyApAction,
   applyChoice,
+  applyDiplomacy,
   assignGarrisonToken,
   canUseThirdChoice,
   closeBattle,
   createInitialGameState,
   endSeason,
+  getDiplomacyCooldown,
   launchBattleOnNode,
+  launchDefenseBattleOnLane,
+  MARCH_UNLOCK_TURN,
   MAX_TURNS,
   playBattleRoundAction,
   retreatBattle,
   selectMapNode,
   setArmyType,
   setBoardView,
+  setDefenseLaneFormation,
   unassignGarrisonToken,
+  upgradeCityWall,
   useBattleStratagem,
   useStratagem,
 } from './game/engine';
-import { getSeasonKey, UI_TEXT } from './game/i18n';
+import { getSeasonKey, STAT_LABELS, UI_TEXT } from './game/i18n';
 import { getAttackableNodes } from './game/map';
 import { detectBrowserLocale, registerAdHook, triggerShowAd } from './game/platform';
 import { loadSave, recordRunResult, savePreferences } from './game/storage';
@@ -40,6 +47,7 @@ import {
   ApActionId,
   ArmyType,
   DefenseLaneId,
+  DiplomacyActionId,
   EndingId,
   FactionKey,
   GameState,
@@ -64,6 +72,37 @@ const SNOW_FLAKES = [
   { left: '78%', delay: '1.9s', size: 3 },
   { left: '91%', delay: '3.1s', size: 2.4 },
 ];
+
+const CHOICE_STAT_ORDER: StatKey[] = ['grain', 'people', 'army', 'fame'];
+
+function ChoiceStatHints({
+  stats,
+  locale,
+}: {
+  stats: Partial<Record<StatKey, number>>;
+  locale: Locale;
+}) {
+  const items = CHOICE_STAT_ORDER.filter((k) => {
+    const val = stats[k];
+    return typeof val === 'number' && val !== 0;
+  });
+  if (items.length === 0) return null;
+  return (
+    <span className="mt-0.5 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 font-sans text-[10px] font-semibold leading-tight">
+      {items.map((k) => {
+        const isUp = (stats[k] ?? 0) > 0;
+        return (
+          <span
+            key={k}
+            className={`whitespace-nowrap ${isUp ? 'text-[#2f5a44]' : 'text-[#a82b20]'}`}
+          >
+            {STAT_LABELS[k][locale]} {isUp ? '↑' : '↓'}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
 
 export default function App() {
   const [saveData, setSaveData] = useState<SaveData>(() => loadSave());
@@ -90,6 +129,7 @@ export default function App() {
   });
   const [previewSide, setPreviewSide] = useState<'left' | 'right' | 'third' | null>(null);
   const [galleryOpen, setGalleryOpen] = useState(false);
+  const [diplomacyOpen, setDiplomacyOpen] = useState(false);
   const [defenseReport, setDefenseReport] = useState<SeasonResolution | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [slamStamp, setSlamStamp] = useState<{ key: number; text: string } | null>(null);
@@ -186,6 +226,7 @@ export default function App() {
       document.activeElement.blur();
     }
     setGalleryOpen(false);
+    setDiplomacyOpen(false);
     setDefenseReport(null);
     setPreviewSide(null);
     setSlamStamp(null);
@@ -266,15 +307,85 @@ export default function App() {
     setGame((prev) => unassignGarrisonToken(prev, laneId));
   }, []);
 
+  const handleSetLaneFormation = useCallback(
+    (laneId: DefenseLaneId, formation: 'fire' | 'ambush' | 'fortify' | undefined) => {
+      sound.playCardFlip();
+      setGame((prev) => setDefenseLaneFormation(prev, laneId, formation));
+    },
+    []
+  );
+
+  const handleLaunchDefenseBattle = useCallback(
+    (laneId: DefenseLaneId) => {
+      sound.playDrum();
+      setGame((prev) => {
+        const res = launchDefenseBattleOnLane(prev, laneId);
+        if (!res.started) {
+          showToast(locale === 'zh' ? '本季已迎战或该门无敌情' : 'Already fought or calm gate');
+        }
+        return res.state;
+      });
+    },
+    [locale, showToast]
+  );
+
+  // --- Active Diplomacy & City Wall Upgrade ---
+  const handleApplyDiplomacy = useCallback(
+    (action: DiplomacyActionId) => {
+      setDiplomacyOpen(false);
+      setGame((prev) => {
+        const res = applyDiplomacy(prev, action);
+        if (res.state === prev) return prev;
+        sound.playStampSeal();
+        triggerJuice(locale === 'zh' ? '使' : 'ENV', res.deltas, res.ended);
+        showToast(t.diplomacyDoneToast);
+        if (res.ended && res.endingId && res.state.snapshot) {
+          sound.playDrum();
+          const meta = finalizeGameOver(res.state.snapshot.turnsSurvived, res.endingId);
+          return { ...res.state, snapshot: { ...res.state.snapshot, ...meta } };
+        }
+        return res.state;
+      });
+    },
+    [finalizeGameOver, locale, showToast, t.diplomacyDoneToast, triggerJuice]
+  );
+
+  const handleUpgradeWall = useCallback(() => {
+    setGame((prev) => {
+      const res = upgradeCityWall(prev);
+      if (!res.upgraded) {
+        showToast(locale === 'zh' ? res.toastZh : res.toastEn);
+        return prev;
+      }
+      sound.playStampSeal();
+      triggerJuice(locale === 'zh' ? '筑' : 'WALL', { grain: -res.cost }, false);
+      showToast(locale === 'zh' ? res.toastZh : res.toastEn);
+      return res.state;
+    });
+  }, [locale, showToast, triggerJuice]);
+
   // --- Map & Battle Clash Duel ---
   const handleAttackNode = useCallback(
     (nodeId: MapNodeId) => {
-      sound.playDrum();
       setGame((prev) => {
         const res = launchBattleOnNode(prev, nodeId);
         if (!res.started) {
-          showToast(locale === 'zh' ? '令箭不足或城池不接壤' : 'No AP or unreachable city');
+          const msg =
+            prev.turn < MARCH_UNLOCK_TURN
+              ? locale === 'zh'
+                ? `第 ${MARCH_UNLOCK_TURN} 季方解锁主动出兵`
+                : `Offensive march unlocks on Season ${MARCH_UNLOCK_TURN}`
+              : prev.marchCooldown > 0
+                ? locale === 'zh'
+                  ? `大军休整中（冷却 ${prev.marchCooldown} 季）`
+                  : `Armies resting (${prev.marchCooldown}t cooldown)`
+                : locale === 'zh'
+                  ? '令箭不足或城池不接壤'
+                  : 'No AP or unreachable city';
+          showToast(msg);
+          return prev;
         }
+        sound.playDrum();
         return res.state;
       });
     },
@@ -287,10 +398,27 @@ export default function App() {
       if (targets.length === 0) return prev;
       const chosen =
         targets.find((n) => n.id === prev.selectedNodeId) ?? targets[0];
+      const res = launchBattleOnNode({ ...prev, boardView: 'map' }, chosen.id);
+      if (!res.started) {
+        const msg =
+          prev.turn < MARCH_UNLOCK_TURN
+            ? locale === 'zh'
+              ? `第 ${MARCH_UNLOCK_TURN} 季方解锁主动出兵`
+              : `Offensive march unlocks on Season ${MARCH_UNLOCK_TURN}`
+            : prev.marchCooldown > 0
+              ? locale === 'zh'
+                ? `大军休整中（冷却 ${prev.marchCooldown} 季）`
+                : `Armies resting (${prev.marchCooldown}t cooldown)`
+              : locale === 'zh'
+                ? '令箭不足'
+                : 'No AP remaining';
+        showToast(msg);
+        return prev;
+      }
       sound.playDrum();
-      return launchBattleOnNode({ ...prev, boardView: 'map' }, chosen.id).state;
+      return res.state;
     });
-  }, []);
+  }, [locale, showToast]);
 
   const handlePlayBattleRound = useCallback(
     (tactic: TacticId, perfectTiming: boolean) => {
@@ -326,9 +454,13 @@ export default function App() {
             ? locale === 'zh'
               ? '编组骑兵：耗粮×2 · 攻城伤+25% 士气+10'
               : 'Cavalry: 2x grain · +25% siege dmg & +10 morale'
-            : locale === 'zh'
-              ? '编组步卒：常规粮耗'
-              : 'Infantry: normal grain upkeep'
+            : prev.cavalryUsedThisTurn
+              ? locale === 'zh'
+                ? '已切回步卒（本季曾出骑，仍按×2计粮）'
+                : 'Switched to Infantry (2x grain still locked this turn)'
+              : locale === 'zh'
+                ? '编组步卒：常规粮耗'
+                : 'Infantry: normal grain upkeep'
         );
         return setArmyType(prev, nextType);
       });
@@ -413,6 +545,10 @@ export default function App() {
         if (e.key === 'Escape') setGalleryOpen(false);
         return;
       }
+      if (diplomacyOpen) {
+        if (e.key === 'Escape') setDiplomacyOpen(false);
+        return;
+      }
       if (defenseReport) {
         if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
@@ -478,6 +614,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     defenseReport,
+    diplomacyOpen,
     galleryOpen,
     game.advisorId,
     game.battle,
@@ -562,6 +699,7 @@ export default function App() {
               maxTurns={game.maxTurns}
               stats={game.stats}
               armyType={game.armyType}
+              cavalryUsedThisTurn={game.cavalryUsedThisTurn}
               barracksCount={barracksCount}
               factions={game.factions}
               upcomingCards={game.upcomingCards}
@@ -614,8 +752,11 @@ export default function App() {
                 <TerritoryMap
                   locale={locale}
                   kingdom={game.kingdom}
+                  turn={game.turn}
                   army={game.stats.army}
                   armyType={game.armyType}
+                  cavalryUsedThisTurn={game.cavalryUsedThisTurn}
+                  marchCooldown={game.marchCooldown}
                   nodes={game.mapNodes}
                   selectedNodeId={game.selectedNodeId}
                   enemyMarchFrom={game.enemyMarchFrom}
@@ -629,13 +770,21 @@ export default function App() {
                   locale={locale}
                   kingdom={game.kingdom}
                   army={game.stats.army}
+                  grain={game.stats.grain}
+                  ap={game.ap}
+                  wallLevel={game.wallLevel}
                   armyType={game.armyType}
+                  cavalryUsedThisTurn={game.cavalryUsedThisTurn}
+                  defenseBattleDone={game.defenseBattleDoneThisTurn}
                   lanes={game.defenseLanes}
                   garrisonTokens={game.garrisonTokens}
                   totalPool={game.totalGarrisonPool}
                   scouted={game.scouted}
                   onAssign={handleAssignToken}
                   onUnassign={handleUnassignToken}
+                  onSetFormation={handleSetLaneFormation}
+                  onLaunchDefenseBattle={handleLaunchDefenseBattle}
+                  onUpgradeWall={handleUpgradeWall}
                 />
               )}
 
@@ -650,14 +799,19 @@ export default function App() {
             {/* 3-AP Command Deck */}
             <CommandDeck
               locale={locale}
+              turn={game.turn}
               ap={game.ap}
               maxAp={game.maxAp}
               edictResolved={game.edictResolvedThisTurn}
               scouted={game.scouted}
               armyType={game.armyType}
+              cavalryUsedThisTurn={game.cavalryUsedThisTurn}
+              diplomacyCooldown={game.diplomacyCooldown}
+              marchCooldown={game.marchCooldown}
               stratagems={game.stratagems}
               canAttackAny={canAttackAny}
               onApAction={handleApAction}
+              onOpenDiplomacy={() => setDiplomacyOpen(true)}
               onToggleArmyType={handleToggleArmyType}
               onOpenEdict={() => setGame((p) => ({ ...p, edictOpen: true }))}
               onFocusAttack={handleFocusAttack}
@@ -719,27 +873,35 @@ export default function App() {
                 {hasThird && game.currentCard.third && (
                   <button
                     type="button"
+                    data-testid="edict-choice-third"
                     onClick={() => handleChoose('third')}
-                    className="font-display mb-2 flex min-h-[38px] w-full items-center justify-center gap-2 rounded-lg border border-[#8f6b32] bg-[#f4e5c3] px-3 text-sm font-bold text-[#614213] hover:bg-[#efe0b6] cursor-pointer"
+                    className="font-display mb-2 flex min-h-[42px] w-full flex-col items-center justify-center rounded-lg border border-[#8f6b32] bg-[#f4e5c3] px-3 py-1.5 text-sm font-bold text-[#614213] hover:bg-[#efe0b6] cursor-pointer"
                   >
-                    <span className="text-[10.5px] uppercase text-[#8a3a26]">{t.thirdChoiceTag} · ↑</span>
-                    <span>{game.currentCard.third.label[locale]}</span>
+                    <span className="flex items-center justify-center gap-1.5 leading-snug">
+                      <span className="text-[10.5px] uppercase text-[#8a3a26]">{t.thirdChoiceTag} · ↑</span>
+                      <span>{game.currentCard.third.label[locale]}</span>
+                    </span>
+                    <ChoiceStatHints stats={game.currentCard.third.effect.stats} locale={locale} />
                   </button>
                 )}
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
+                    data-testid="edict-choice-left"
                     onClick={() => handleChoose('left')}
-                    className="font-display min-h-[44px] rounded-lg border-2 border-[#8f7b58]/55 bg-[#f7f0e0] px-2 text-sm font-bold text-[#1e1a16] hover:border-[#a82b20] cursor-pointer"
+                    className="font-display flex min-h-[48px] flex-col items-center justify-center rounded-lg border-2 border-[#8f7b58]/55 bg-[#f7f0e0] px-2 py-1.5 text-sm font-bold leading-snug text-[#1e1a16] hover:border-[#a82b20] cursor-pointer"
                   >
-                    {game.currentCard.left.label[locale]}
+                    <span>{game.currentCard.left.label[locale]}</span>
+                    <ChoiceStatHints stats={game.currentCard.left.effect.stats} locale={locale} />
                   </button>
                   <button
                     type="button"
+                    data-testid="edict-choice-right"
                     onClick={() => handleChoose('right')}
-                    className="font-display min-h-[44px] rounded-lg border-2 border-[#8f7b58]/55 bg-[#f7f0e0] px-2 text-sm font-bold text-[#1e1a16] hover:border-[#a82b20] cursor-pointer"
+                    className="font-display flex min-h-[48px] flex-col items-center justify-center rounded-lg border-2 border-[#8f7b58]/55 bg-[#f7f0e0] px-2 py-1.5 text-sm font-bold leading-snug text-[#1e1a16] hover:border-[#a82b20] cursor-pointer"
                   >
-                    {game.currentCard.right.label[locale]}
+                    <span>{game.currentCard.right.label[locale]}</span>
+                    <ChoiceStatHints stats={game.currentCard.right.effect.stats} locale={locale} />
                   </button>
                 </div>
               </div>
@@ -802,6 +964,16 @@ export default function App() {
             saveData={saveData}
             onPlayAgain={handlePlayAgain}
             onOpenGallery={() => setGalleryOpen(true)}
+          />
+        )}
+
+        {diplomacyOpen && game.screen === 'playing' && (
+          <DiplomacyModal
+            locale={locale}
+            stats={game.stats}
+            cooldownTurns={getDiplomacyCooldown(game.kingdom)}
+            onSelect={handleApplyDiplomacy}
+            onClose={() => setDiplomacyOpen(false)}
           />
         )}
 

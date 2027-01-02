@@ -110,6 +110,18 @@ export const ALL_ENDINGS: EndingDef[] = [
     hint: { zh: '撑过建安十三年至220年（48季）', en: 'Survive all 48 seasons (208–220 AD)' },
   },
   {
+    id: 'victory_unify',
+    isVictory: true,
+    seal: { zh: '统', en: 'UNIFY' },
+    title: { zh: '一统天下', en: 'Realm Unified' },
+    epitaph: { zh: '横扫九州，天下归心', en: 'Nine Provinces Under One Banner' },
+    summary: {
+      zh: '挥师平定九州重镇，提前终结乱世烽烟。你的威名传遍天下，青史铭记此役。',
+      en: 'Sweeping across the realm, your banners ended the era of division early and forged lasting peace.',
+    },
+    hint: { zh: '攻占 7 座城池提前一统', en: 'Capture 7 of 9 cities to unify early' },
+  },
+  {
     id: 'victory_hermit',
     isVictory: true,
     isSecret: true,
@@ -120,7 +132,10 @@ export const ALL_ENDINGS: EndingDef[] = [
       zh: '天下三分尘埃落定，你却未向任何一方低头。挂印辞官归隐山林，身后是一座安居乐业的孤城。',
       en: 'When the dust settled in 220 AD, you owed no warlord a debt. Hanging up your seal, you left a city at peace.',
     },
-    hint: { zh: '通关且三方皆未敌视、留存至少1枚锦囊', en: 'Win with no hostile faction & 1+ stratagem left' },
+    hint: {
+      zh: '通关且三方皆中立以上、留1枚锦囊，并达成32季均衡或完成救疫与借城链',
+      en: 'Win with all factions ≥0, 1+ tactic left, and 32 balanced seasons or mercy+loan chains',
+    },
   },
 ];
 

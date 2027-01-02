@@ -83,7 +83,8 @@ export function DefenseResolutionModal({
             <div className="grid grid-cols-3 gap-1.5" data-testid="defense-settlement-lanes">
               {resolution.lanes.map((lane) => {
                 const status = lane.lastResult ?? (lane.threat <= 0 ? 'calm' : lane.defenders >= lane.threat ? 'held' : 'breached');
-                const gap = Math.max(0, lane.threat - lane.defenders);
+                const effectiveThreat = lane.threat <= 0 ? 0 : Math.max(1, lane.threat - (lane.countered ? 1 : 0));
+                const gap = Math.max(0, effectiveThreat - lane.defenders);
                 const cardCls =
                   status === 'breached'
                     ? 'border-[#a82b20]/60 bg-[#f8e8e2]'
@@ -112,11 +113,16 @@ export function DefenseResolutionModal({
                       <>
                         <div className="mt-0.5 text-[10px] text-[#5e5243] tabular-nums">
                           {locale === 'zh'
-                            ? `攻${lane.threat} / 守${lane.defenders}`
-                            : `Atk ${lane.threat} / Def ${lane.defenders}`}
+                            ? `攻${effectiveThreat} / 守${lane.defenders}`
+                            : `Atk ${effectiveThreat} / Def ${lane.defenders}`}
                         </div>
                         <div className="text-[9.5px] text-[#766855]">
                           {getUnitLabel(lane.unitType, locale)}
+                          {lane.countered && (
+                            <span className="ml-0.5 font-bold text-[#2f5a44]">
+                              {locale === 'zh' ? '·克' : '·Ctr'}
+                            </span>
+                          )}
                         </div>
                       </>
                     )}
@@ -160,11 +166,11 @@ export function DefenseResolutionModal({
                 {defLoss > 0
                   ? resolution.passMitigated
                     ? locale === 'zh'
-                      ? '城墙与关隘减损'
-                      : 'Wall + Pass mitigated'
+                      ? `城墙${resolution.wallLevel ? `Lv.${resolution.wallLevel}` : ''}与关隘减损`
+                      : `Wall${resolution.wallLevel ? ` ${resolution.wallLevel}` : ''} + Pass`
                     : locale === 'zh'
-                      ? '城墙减免战损'
-                      : 'Wall mitigated'
+                      ? `城墙${resolution.wallLevel ? `Lv.${resolution.wallLevel}` : ''}减免战损`
+                      : `Wall${resolution.wallLevel ? ` ${resolution.wallLevel}` : ''} mitigated`
                   : locale === 'zh'
                     ? '未交锋'
                     : 'No clash'}

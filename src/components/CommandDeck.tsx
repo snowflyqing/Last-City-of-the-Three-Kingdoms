@@ -1,18 +1,24 @@
 import React from 'react';
 import { STRATAGEM_DEFS } from '../game/catalog';
+import { MARCH_UNLOCK_TURN } from '../game/engine';
 import { ApActionId, ArmyType, Locale, StratagemId } from '../game/types';
 import { StratagemIcon } from './HudIcons';
 
 interface CommandDeckProps {
   locale: Locale;
+  turn?: number;
   ap: number;
   maxAp: number;
   edictResolved: boolean;
   scouted: boolean;
   armyType: ArmyType;
+  cavalryUsedThisTurn?: boolean;
+  diplomacyCooldown?: number;
+  marchCooldown?: number;
   stratagems: StratagemId[];
   canAttackAny: boolean;
   onApAction: (action: ApActionId) => void;
+  onOpenDiplomacy: () => void;
   onToggleArmyType: (next: ArmyType) => void;
   onOpenEdict: () => void;
   onFocusAttack: () => void;
@@ -90,14 +96,19 @@ function CommandIcon({
 
 export function CommandDeck({
   locale,
+  turn = 1,
   ap,
   maxAp,
   edictResolved,
   scouted,
   armyType,
+  cavalryUsedThisTurn = false,
+  diplomacyCooldown = 0,
+  marchCooldown = 0,
   stratagems,
   canAttackAny,
   onApAction,
+  onOpenDiplomacy,
   onToggleArmyType,
   onOpenEdict,
   onFocusAttack,
@@ -105,6 +116,8 @@ export function CommandDeck({
   onEndSeason,
 }: CommandDeckProps) {
   const readyToEnd = ap === 0 || edictResolved;
+  const marchLockedEarly = turn < MARCH_UNLOCK_TURN;
+  const marchOnCooldown = marchCooldown > 0;
 
   const actions: {
     id: 'farm' | 'drill' | 'scout' | 'envoy' | 'march';
@@ -145,17 +158,34 @@ export function CommandDeck({
     {
       id: 'envoy',
       label: locale === 'zh' ? '遣使' : 'Envoy',
-      sub: locale === 'zh' ? '缓敌' : 'Warm',
-      disabled: ap <= 0,
-      tone: 'default',
-      onClick: () => onApAction('envoy'),
+      sub:
+        diplomacyCooldown > 0
+          ? locale === 'zh'
+            ? `冷${diplomacyCooldown}季`
+            : `CD ${diplomacyCooldown}`
+          : locale === 'zh'
+            ? '外交'
+            : 'Diplo',
+      disabled: diplomacyCooldown > 0,
+      tone: diplomacyCooldown === 0 ? 'accent' : 'default',
+      onClick: onOpenDiplomacy,
       testId: 'ap-envoy',
     },
     {
       id: 'march',
       label: locale === 'zh' ? '夺城' : 'March',
-      sub: locale === 'zh' ? '交锋' : 'Duel',
-      disabled: ap <= 0 || !canAttackAny,
+      sub: marchLockedEarly
+        ? locale === 'zh'
+          ? `${MARCH_UNLOCK_TURN}季开`
+          : `S${MARCH_UNLOCK_TURN}+`
+        : marchOnCooldown
+          ? locale === 'zh'
+            ? `休${marchCooldown}季`
+            : `CD ${marchCooldown}`
+          : locale === 'zh'
+            ? '交锋'
+            : 'Duel',
+      disabled: ap <= 0 || !canAttackAny || marchLockedEarly || marchOnCooldown,
       tone: 'combat',
       onClick: onFocusAttack,
       testId: 'ap-march',
@@ -196,9 +226,13 @@ export function CommandDeck({
           aria-label={locale === 'zh' ? '兵种编成' : 'Army Type'}
           data-testid="army-type-toggle"
           title={
-            locale === 'zh'
-              ? '骑兵：耗粮×2，主动攻城伤+25%且士气+10'
-              : 'Cavalry: 2x grain upkeep, +25% offense dmg & +10 morale'
+            cavalryUsedThisTurn && armyType !== 'cavalry'
+              ? locale === 'zh'
+                ? '本季已派骑兵出征，结算仍按骑兵×2计粮'
+                : 'Cavalry marched this season — 2x grain upkeep locked'
+              : locale === 'zh'
+                ? '骑兵：耗粮×2，主动攻城伤+25%且士气+10（出征后本季按骑计粮）'
+                : 'Cavalry: 2x grain upkeep, +25% offense dmg & +10 morale'
           }
         >
           <button
@@ -208,11 +242,13 @@ export function CommandDeck({
             aria-pressed={armyType === 'infantry'}
             className={`h-5 rounded-[3px] px-1.5 leading-none transition-colors cursor-pointer whitespace-nowrap ${
               armyType === 'infantry'
-                ? 'bg-[#f7f0e0] text-[#1e1a16] shadow-xs'
+                ? cavalryUsedThisTurn
+                  ? 'bg-[#f4e5c3] text-[#7c5619] shadow-xs'
+                  : 'bg-[#f7f0e0] text-[#1e1a16] shadow-xs'
                 : 'text-[#6a5b48] hover:text-[#1e1a16]'
             }`}
           >
-            {locale === 'zh' ? '步' : 'Inf'}
+            {locale === 'zh' ? (cavalryUsedThisTurn && armyType === 'infantry' ? '步·锁' : '步') : cavalryUsedThisTurn && armyType === 'infantry' ? 'Inf*' : 'Inf'}
           </button>
           <button
             type="button"

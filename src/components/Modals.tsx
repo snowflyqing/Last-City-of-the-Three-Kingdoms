@@ -203,7 +203,11 @@ export function GameOverModal({
           </div>
 
           <p className="mt-3 text-sm leading-relaxed text-[#463c30]">
-            {ending.summary[locale]}
+            {snapshot.endingId === 'victory_unify'
+              ? locale === 'zh'
+                ? `${formatTurnDate(snapshot.turnsSurvived, 'zh')}（第 ${snapshot.turnsSurvived} 季），${ending.summary.zh}`
+                : `${formatTurnDate(snapshot.turnsSurvived, 'en')} (Season ${snapshot.turnsSurvived}): ${ending.summary.en}`
+              : ending.summary[locale]}
           </p>
 
           {/* Crisp numeric chronicle strip */}
@@ -213,6 +217,9 @@ export function GameOverModal({
               <div className="font-display mt-0.5 text-xl font-bold text-[#1e1a16] tabular-nums">
                 {snapshot.turnsSurvived}
                 <span className="ml-0.5 text-xs font-normal text-[#766855]">/48</span>
+              </div>
+              <div className="mt-0.5 text-[9.5px] font-medium text-[#766855]">
+                {formatTurnDate(snapshot.turnsSurvived, locale)}
               </div>
             </div>
             <div>

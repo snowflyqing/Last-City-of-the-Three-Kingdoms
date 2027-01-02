@@ -131,6 +131,17 @@ export function BattleModal({
                   {locale === 'zh' ? '骑+25%' : 'Cav+25%'}
                 </span>
               )}
+              {battle.isFinalBoss && (
+                <span className="rounded bg-[#a82b20] px-1 py-0.5 text-[9.5px] font-bold text-[#f7f0e0]">
+                  {locale === 'zh'
+                    ? battle.bossPhaseTriggered
+                      ? '决战·二阶'
+                      : '末城决战'
+                    : battle.bossPhaseTriggered
+                      ? 'FINAL P2'
+                      : 'FINAL'}
+                </span>
+              )}
               {battle.isDefensiveSiege && (
                 <span className="rounded bg-[#2f5a44]/12 px-1 py-0.5 text-[9.5px] font-bold text-[#2f5a44]">
                   {locale === 'zh' ? '墙防减损' : 'Wall -dmg'}
@@ -222,6 +233,12 @@ export function BattleModal({
           <div className="mt-2.5 flex min-h-[24px] items-center justify-center text-xs font-medium text-[#5e5243]">
             {feedback ? (
               <span className="font-display font-bold text-[#a82b20]">{feedback}</span>
+            ) : battle.isFinalBoss && battle.bossPhaseTriggered && lastLog ? (
+              <span className="font-bold text-[#a82b20]">
+                {locale === 'zh'
+                  ? `敌军二阶援军已至！本合 敌-${lastLog.enemyDmg} / 我-${lastLog.playerDmg}`
+                  : `Boss Phase 2 reinforced! E-${lastLog.enemyDmg} / Y-${lastLog.playerDmg}`}
+              </span>
             ) : lastLog ? (
               <span>
                 {TACTIC_META[lastLog.playerTactic].name[locale]} →{' '}

@@ -55,19 +55,29 @@ export function createBattleState(
   isDefensiveSiege: boolean,
   turn: number,
   rng: () => number = Math.random,
-  armyType: ArmyType = 'infantry'
+  armyType: ArmyType = 'infantry',
+  isFinalBoss = false
 ): BattleState {
-  const scale = isDefensiveSiege ? 1.15 : 1;
-  const enemyMaxHp = Math.round((72 + node.garrison * 22 + Math.min(36, Math.floor(turn * 0.9))) * scale);
+  const majorCityBonus =
+    !isDefensiveSiege && (node.type === 'barracks' || node.type === 'hub' || node.type === 'pass') ? 16 : 0;
+  const scale = isDefensiveSiege ? 1.1 : isFinalBoss ? 1.32 : 1;
+  const enemyMaxHp = Math.round(
+    (82 + node.garrison * 26 + majorCityBonus + Math.min(48, Math.floor(turn * 1.1))) * scale
+  );
   const cavalryHpBonus = !isDefensiveSiege && armyType === 'cavalry' ? 10 : 0;
-  const playerMaxHp = Math.max(48, Math.min(106, Math.round(42 + playerArmy * 0.58) + cavalryHpBonus));
+  // Low army (<42) noticeably weakens offensive morale & staying power
+  const rawPlayerHp = Math.round(36 + playerArmy * 0.64) + cavalryHpBonus;
+  const lowArmyPenalty = !isDefensiveSiege && playerArmy < 42 ? Math.round((42 - playerArmy) * 0.65) : 0;
+  const playerMaxHp = Math.max(30, Math.min(108, rawPlayerHp - lowArmyPenalty));
   const intent = UNIT_ORDER[Math.floor((rng() * 3 + turn) % 3)];
 
   return {
     targetNodeId: node.id,
     targetName: { ...node.name },
     enemyFaction: node.owner,
-    enemyName: { ...ENEMY_GENERALS[node.owner] },
+    enemyName: isFinalBoss
+      ? { zh: '末城统帅·决战', en: 'Grand Marshal · Final' }
+      : { ...ENEMY_GENERALS[node.owner] },
     isDefensiveSiege,
     round: 1,
     playerHp: playerMaxHp,
@@ -80,6 +90,8 @@ export function createBattleState(
     result: 'ongoing',
     armyType,
     skillsUsed: 0,
+    isFinalBoss,
+    bossPhaseTriggered: false,
   };
 }
 
@@ -105,14 +117,15 @@ function Tactic_Beats(tactic: TacticId): EnemyUnitType | undefined {
 }
 
 export function isTimingSweetSpot(progress: number): boolean {
-  return progress >= 0.58 && progress <= 0.9;
+  return progress >= 0.6 && progress <= 0.86;
 }
 
 export function resolveBattleRound(
   battle: BattleState,
   tactic: TacticId,
   perfectTiming: boolean,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  playerArmy = 50
 ): BattleState {
   if (battle.result !== 'ongoing') return battle;
 
@@ -121,17 +134,28 @@ export function resolveBattleRound(
     battle.isDefensiveSiege && tactic === 'charge' ? 'fortify' : tactic;
   const outcome = getCounterOutcome(effectiveTactic, battle.enemyIntent);
   let enemyDmg = 24;
-  let playerDmg = 24;
+  let playerDmg = 26;
 
   if (effectiveTactic === 'charge') {
     enemyDmg = 34;
-    playerDmg = 32;
+    playerDmg = 34;
   } else if (outcome === 'counter') {
     enemyDmg = 34;
-    playerDmg = 14;
+    playerDmg = 16;
   } else if (outcome === 'countered') {
-    enemyDmg = 14;
-    playerDmg = 36;
+    enemyDmg = 13;
+    playerDmg = 38;
+  }
+
+  // Low army (<42) hits noticeably softer on active offense
+  if (!battle.isDefensiveSiege) {
+    if (playerArmy < 30) {
+      enemyDmg = Math.round(enemyDmg * 0.58);
+      playerDmg = Math.round(playerDmg * 1.18);
+    } else if (playerArmy < 42) {
+      enemyDmg = Math.round(enemyDmg * 0.74);
+      playerDmg = Math.round(playerDmg * 1.08);
+    }
   }
 
   // Cavalry hits 25% harder on active offense (at 2x grain upkeep)
@@ -144,11 +168,22 @@ export function resolveBattleRound(
   }
 
   if (perfectTiming) {
-    enemyDmg = Math.round(enemyDmg * 1.38);
-    playerDmg = Math.round(playerDmg * 0.62);
+    enemyDmg = Math.round(enemyDmg * 1.32);
+    playerDmg = Math.round(playerDmg * 0.68);
   }
 
-  const nextEnemyHp = Math.max(0, battle.enemyHp - enemyDmg);
+  let nextEnemyHp = Math.max(0, battle.enemyHp - enemyDmg);
+  let bossPhaseTriggered = battle.bossPhaseTriggered;
+  // Multi-phase final battle: crossing 50% HP triggers enemy second wind once!
+  if (
+    battle.isFinalBoss &&
+    !bossPhaseTriggered &&
+    nextEnemyHp > 0 &&
+    nextEnemyHp <= Math.round(battle.enemyMaxHp * 0.5)
+  ) {
+    bossPhaseTriggered = true;
+    nextEnemyHp = Math.min(battle.enemyMaxHp, nextEnemyHp + Math.round(battle.enemyMaxHp * 0.18));
+  }
   const nextPlayerHp = nextEnemyHp <= 0 ? battle.playerHp : Math.max(0, battle.playerHp - playerDmg);
 
   const log: BattleRoundLog = {
@@ -175,5 +210,6 @@ export function resolveBattleRound(
     enemyIntent: nextIntent,
     logs: [...battle.logs, log].slice(-3),
     result,
+    bossPhaseTriggered,
   };
 }

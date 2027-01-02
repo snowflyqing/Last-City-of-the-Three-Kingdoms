@@ -40,6 +40,7 @@ export type EndingId =
   | 'fame_low'
   | 'fame_high'
   | 'victory_three_kingdoms'
+  | 'victory_unify'
   | 'victory_hermit';
 
 export type Stats = Record<StatKey, number>;
@@ -202,6 +203,8 @@ export interface DefenseLane {
   unitType: EnemyUnitType;
   attacker: FactionKey;
   defenders: number; // assigned garrison tokens (兵符)
+  formation?: 'fire' | 'ambush' | 'fortify';
+  countered?: boolean;
   lastResult?: 'held' | 'breached' | 'calm';
 }
 
@@ -240,7 +243,10 @@ export interface BattleState {
   grainDelta?: number;
   fameDelta?: number;
   capturedNode?: boolean;
+  defenseLaneId?: DefenseLaneId;
   skillsUsed?: number;
+  isFinalBoss?: boolean;
+  bossPhaseTriggered?: boolean;
 }
 
 export interface SeasonResolution {
@@ -262,6 +268,7 @@ export interface SeasonResolution {
   breachedPeopleLoss?: number;
   heldFameGain?: number;
   passMitigated?: boolean;
+  wallLevel?: number;
   totalDeltas?: Partial<Record<StatKey, number>>;
   summary: { zh: string; en: string };
 }
@@ -316,11 +323,21 @@ export interface GameState {
   scouted: boolean;
   /** Current force composition: infantry (1x grain) or cavalry (2x grain, stronger offense) */
   armyType: ArmyType;
+  /** True once cavalry marched on offense this season (prevents switching back to dodge 2x upkeep) */
+  cavalryUsedThisTurn: boolean;
+  /** True once the player already fought an interactive passive gate defense this season */
+  defenseBattleDoneThisTurn: boolean;
   /** Optional active battle duel modal */
   battle: BattleState | null;
   /** Threat target node from an enemy faction (for arrow visualization) */
   enemyMarchFrom: MapNodeId | null;
   enemyMarchTo: MapNodeId | null;
+  /** Turns until next offensive conquest march is allowed (0 = ready) */
+  marchCooldown: number;
+  /** City wall upgrade level (0..3), reduces threat & breach penalties */
+  wallLevel: number;
+  /** Total seasons ended with all 4 stats balanced inside [30, 70] */
+  balancedTurns: number;
   /** Brief last-season resolution feedback */
   lastResolution: SeasonResolution | null;
 }

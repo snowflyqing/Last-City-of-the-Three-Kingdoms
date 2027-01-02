@@ -235,7 +235,9 @@ export function generateDefenseWave(
   kingdom: FactionKey,
   factions: FactionMood,
   passCount: number,
-  rng: () => number
+  rng: () => number,
+  totalPool = 3,
+  wallLevel = 0
 ): DefenseLane[] {
   const rivals: FactionKey[] = (['wei', 'shu', 'wu'] as FactionKey[]).filter((f) => f !== kingdom);
   const hostileRivals = rivals.filter((f) => factions[f] <= -1);
@@ -244,13 +246,15 @@ export function generateDefenseWave(
     return pool[idx % pool.length];
   };
 
-  // Early game: 2 heated lanes totaling 4 threat (> 3 starting tokens!);
-  // Mid/Late & Winter: ALL 3 lanes under pressure (5-9 total threat!).
-  const activeLaneCount = turn >= 10 || turn % 4 === 0 ? 3 : 2;
+  // Breathing rhythm: not every late-game season attacks all 3 gates!
+  // Winter (turn % 4 === 0) pushes hardest; turns with (turn % 3 === 1 && turn > 10) ease to 2 gates.
+  const isBreather = turn > 10 && turn % 4 !== 0 && turn % 3 === 1;
+  const activeLaneCount =
+    turn % 4 === 0 ? 3 : turn < 10 || isBreather ? 2 : 3;
   const calmIdx = activeLaneCount === 2 ? Math.floor(rng() * 3) : -1;
-  const baseThreat = turn >= 28 ? 3 : 2;
+  const baseThreat = turn >= 32 ? 2 : 2;
 
-  return LANE_DEFS.map((lane, i) => {
+  const lanes: DefenseLane[] = LANE_DEFS.map((lane, i) => {
     if (i === calmIdx) {
       return {
         id: lane.id,
@@ -264,9 +268,9 @@ export function generateDefenseWave(
     }
 
     const hostileBoost = factions[activeAttacker(i)] <= -2 ? 1 : 0;
-    const extra = turn >= 14 && rng() > 0.55 ? 1 : 0;
+    const latePush = turn >= 20 && turn % 4 === 0 && rng() > 0.45 ? 1 : turn >= 26 && rng() > 0.65 ? 1 : 0;
     const passMitigation = passCount > 0 && i === 0 ? 1 : 0;
-    const threat = Math.max(2, Math.min(3, baseThreat + extra + hostileBoost - passMitigation));
+    const threat = Math.max(1, Math.min(3, baseThreat + latePush + hostileBoost - passMitigation));
 
     return {
       id: lane.id,
@@ -278,6 +282,42 @@ export function generateDefenseWave(
       lastResult: undefined,
     };
   });
+
+  // Wall level softens the strongest threatened gate(s): Lv 2 reduces 1, Lv 3 reduces 2 gates
+  let wallDrops = Math.max(0, wallLevel - 1);
+  while (wallDrops > 0) {
+    let targetIdx = -1;
+    let maxT = 1;
+    for (let i = 0; i < lanes.length; i++) {
+      if (lanes[i].threat > maxT) {
+        maxT = lanes[i].threat;
+        targetIdx = i;
+      }
+    }
+    if (targetIdx === -1) break;
+    lanes[targetIdx] = { ...lanes[targetIdx], threat: lanes[targetIdx].threat - 1 };
+    wallDrops -= 1;
+  }
+
+  // Hard cap: total threat across all gates never exceeds player's garrison token pool + 1
+  // (keeping early-game minimum of 4 so Season 1 still rewards drilling or triage).
+  const maxTotalThreat = Math.max(4, totalPool + 1);
+  let totalThreat = lanes.reduce((sum, l) => sum + l.threat, 0);
+  while (totalThreat > maxTotalThreat) {
+    let trimIdx = -1;
+    let highest = 1;
+    for (let i = 0; i < lanes.length; i++) {
+      if (lanes[i].threat > highest) {
+        highest = lanes[i].threat;
+        trimIdx = i;
+      }
+    }
+    if (trimIdx === -1) break;
+    lanes[trimIdx] = { ...lanes[trimIdx], threat: lanes[trimIdx].threat - 1 };
+    totalThreat -= 1;
+  }
+
+  return lanes;
 }
 
 export function getUnitLabel(unit: EnemyUnitType, locale: 'zh' | 'en'): string {

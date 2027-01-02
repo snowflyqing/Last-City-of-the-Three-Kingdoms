@@ -1,14 +1,22 @@
 import React from 'react';
 import { KINGDOM_DEFS } from '../game/catalog';
-import { getArmyGrainUpkeep } from '../game/engine';
+import {
+  getArmyGrainUpkeep,
+  getAttackPreview,
+  getEffectiveUpkeepType,
+  MARCH_UNLOCK_TURN,
+} from '../game/engine';
 import { countOwnedNodes, DOMINATION_THRESHOLD, getMapIncome, isAttackable } from '../game/map';
 import { ArmyType, FactionKey, Locale, MapNode, MapNodeId } from '../game/types';
 
 interface TerritoryMapProps {
   locale: Locale;
   kingdom: FactionKey;
+  turn: number;
   army: number;
   armyType?: ArmyType;
+  cavalryUsedThisTurn?: boolean;
+  marchCooldown?: number;
   nodes: MapNode[];
   selectedNodeId: MapNodeId;
   enemyMarchFrom: MapNodeId | null;
@@ -29,8 +37,11 @@ const NODE_TYPE_MARK: Record<MapNode['type'], { zh: string; en: string }> = {
 export function TerritoryMap({
   locale,
   kingdom,
+  turn,
   army,
   armyType = 'infantry',
+  cavalryUsedThisTurn = false,
+  marchCooldown = 0,
   nodes,
   selectedNodeId,
   enemyMarchFrom,
@@ -41,10 +52,16 @@ export function TerritoryMap({
 }: TerritoryMapProps) {
   const owned = countOwnedNodes(nodes, kingdom);
   const income = getMapIncome(nodes, kingdom);
-  const upkeep = getArmyGrainUpkeep(army, armyType);
+  const effectiveUpkeepType = getEffectiveUpkeepType(armyType, cavalryUsedThisTurn);
+  const upkeep = getArmyGrainUpkeep(army, effectiveUpkeepType);
   const netGrain = income.grain - upkeep;
   const selected = nodes.find((n) => n.id === selectedNodeId) ?? nodes[0];
   const selectedAttackable = isAttackable(nodes, kingdom, selected.id);
+  const marchLockedEarly = turn < MARCH_UNLOCK_TURN;
+  const marchOnCooldown = marchCooldown > 0;
+  const canLaunchSelected = selectedAttackable && ap > 0 && !marchLockedEarly && !marchOnCooldown;
+  const preview = getAttackPreview(army);
+  const isFinalCity = owned + 1 >= DOMINATION_THRESHOLD;
 
   // Deduplicate road segments
   const edges: [MapNode, MapNode][] = [];
@@ -74,8 +91,8 @@ export function TerritoryMap({
             className="text-[#766855] truncate"
             title={
               locale === 'zh'
-                ? `城池粮收+${income.grain} · 军耗-${upkeep}${armyType === 'cavalry' ? '(骑×2)' : ''}`
-                : `Territory +${income.grain}G · Army upkeep -${upkeep}G${armyType === 'cavalry' ? ' (Cav×2)' : ''}`
+                ? `城池粮收+${income.grain} · 军耗-${upkeep}${effectiveUpkeepType === 'cavalry' ? (cavalryUsedThisTurn && armyType !== 'cavalry' ? '(本季已出骑×2)' : '(骑×2)') : ''}`
+                : `Territory +${income.grain}G · Army upkeep -${upkeep}G${effectiveUpkeepType === 'cavalry' ? ' (Cav×2)' : ''}`
             }
           >
             {locale === 'zh' ? (
@@ -210,11 +227,11 @@ export function TerritoryMap({
                 transform={`translate(${node.x}, ${node.y})`}
                 onClick={() => {
                   onSelectNode(node.id);
-                  if (canAttack && isSelected && ap > 0) {
+                  if (canAttack && isSelected && ap > 0 && !marchLockedEarly && !marchOnCooldown) {
                     onAttackNode(node.id);
                   }
                 }}
-                className="cursor-pointer"
+                className="cursor-pointer focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#a82b20]"
                 role="button"
                 tabIndex={0}
                 aria-label={`${node.name[locale]} - ${KINGDOM_DEFS[node.owner].name[locale]}`}
@@ -306,34 +323,73 @@ export function TerritoryMap({
         </svg>
       </div>
 
-      {/* Inline contextual Attack button when an adjacent enemy city is selected */}
-      <div className="flex shrink-0 min-h-[24px] items-center justify-between px-3 pb-1 text-[10.5px]">
+      {/* Inline contextual Attack button + Win/Loss preview when an adjacent enemy city is selected */}
+      <div className="flex shrink-0 flex-col gap-0.5 px-3 pb-1 text-[10px]">
         {selectedAttackable ? (
           <>
-            <span className="text-[#5e5243]">
-              {locale === 'zh'
-                ? `${KINGDOM_DEFS[selected.owner].name.zh}守军 ${selected.garrison} 队`
-                : `${KINGDOM_DEFS[selected.owner].name.en} garrison ${selected.garrison}`}
-            </span>
-            <button
-              type="button"
-              disabled={ap <= 0}
-              onClick={() => onAttackNode(selected.id)}
-              data-testid="map-attack-btn"
-              className={`rounded-md border px-2.5 py-0.5 text-[11px] font-bold transition-colors whitespace-nowrap ${
-                ap > 0
-                  ? 'border-[#7f1e15] bg-[#a82b20] text-[#f7f0e0] hover:bg-[#8f2219] cursor-pointer'
-                  : 'border-[#8f7b58]/30 bg-[#dfd2b8] text-[#857560] cursor-not-allowed'
-              }`}
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-[#5e5243]">
+                {locale === 'zh'
+                  ? `${KINGDOM_DEFS[selected.owner].name.zh}守军${selected.garrison}队${preview.lowArmyWarn ? ' · 兵力偏弱!' : ''}`
+                  : `${KINGDOM_DEFS[selected.owner].name.en} gar.${selected.garrison}${preview.lowArmyWarn ? ' · Weak!' : ''}`}
+              </span>
+              <button
+                type="button"
+                disabled={!canLaunchSelected}
+                onClick={() => onAttackNode(selected.id)}
+                data-testid="map-attack-btn"
+                className={`shrink-0 rounded-md border px-2 py-0.5 text-[10.5px] font-bold transition-colors whitespace-nowrap ${
+                  canLaunchSelected
+                    ? 'border-[#7f1e15] bg-[#a82b20] text-[#f7f0e0] hover:bg-[#8f2219] cursor-pointer'
+                    : 'border-[#8f7b58]/30 bg-[#dfd2b8] text-[#857560] cursor-not-allowed'
+                }`}
+              >
+                {marchLockedEarly
+                  ? locale === 'zh'
+                    ? `第${MARCH_UNLOCK_TURN}季开战`
+                    : `Unlocks S${MARCH_UNLOCK_TURN}`
+                  : marchOnCooldown
+                    ? locale === 'zh'
+                      ? `休整 ${marchCooldown} 季`
+                      : `CD ${marchCooldown}t`
+                    : isFinalCity
+                      ? locale === 'zh'
+                        ? `决战${selected.name.zh}(1令)`
+                        : `Final ${selected.name.en}`
+                      : locale === 'zh'
+                        ? `攻${selected.name.zh}(1令)`
+                        : `Attack ${selected.name.en}`}
+              </button>
+            </div>
+            <div
+              className="flex flex-wrap items-center justify-between gap-x-2 text-[9.5px] leading-tight text-[#6a5b48] tabular-nums"
+              data-testid="map-battle-preview"
             >
-              {locale === 'zh' ? `出兵攻${selected.name.zh} (1令)` : `Attack ${selected.name.en} (1 AP)`}
-            </button>
+              <span>
+                {locale === 'zh'
+                  ? `胜: 兵-${preview.winArmyMin}~${preview.winArmyMax} 粮+${preview.winGrain} 望+${preview.winFame} 关系${preview.winMood}`
+                  : `Win: A-${preview.winArmyMin}~${preview.winArmyMax} G+${preview.winGrain} F+${preview.winFame} Mood${preview.winMood}`}
+              </span>
+              <span className="text-[#a82b20]">
+                {locale === 'zh'
+                  ? `败: 兵-${preview.loseArmy} 望${preview.loseFame}`
+                  : `Lose: A-${preview.loseArmy} F${preview.loseFame}`}
+              </span>
+            </div>
           </>
         ) : (
           <span className="text-[#766855]">
-            {locale === 'zh'
-              ? '点击红圈敌城出兵夺地 · 占满 7 城即一统天下'
-              : 'Tap ringed enemy city to march · Hold 7 cities to win'}
+            {marchLockedEarly
+              ? locale === 'zh'
+                ? `整军阶段（第${MARCH_UNLOCK_TURN}季解锁出兵）· 占满7城一统天下`
+                : `Prep phase (march unlocks S${MARCH_UNLOCK_TURN}) · Hold 7 cities to unify`
+              : marchOnCooldown
+                ? locale === 'zh'
+                  ? `大军休整中（还剩${marchCooldown}季可再攻城）`
+                  : `Armies resting (${marchCooldown} season CD before next march)`
+                : locale === 'zh'
+                  ? '点击红圈敌城查看胜负预估并出兵 · 占满 7 城即一统天下'
+                  : 'Tap ringed enemy city to preview & attack · Hold 7 cities to unify'}
           </span>
         )}
       </div>
